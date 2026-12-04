@@ -123,11 +123,22 @@ def main():
         parser.error(f"not a Delta Chat link: {url} (use --accounts-dir for the accounts folder)")
     accounts_dir = args.accounts_dir
 
+    try:
+        # Calls use QtWebEngine (WebRTC); it must be initialized before the app object.
+        from PySide6.QtWebEngineQuick import QtWebEngineQuick
+
+        QtWebEngineQuick.initialize()
+    except ImportError:
+        pass
+
     QQuickStyle.setStyle("Basic")
     # QApplication (not QGuiApplication) is needed for the system tray icon.
     app = QApplication([sys.argv[0], *qt_args])
-    app.setApplicationName("DeltaCat")
-    app.setOrganizationName("DeltaCat")
+    # Lower-case names: settings go to ~/.config/deltacat/deltacat.conf, like the
+    # accounts (~/.local/share/deltacat) and cache (~/.cache/deltacat) folders.
+    app.setApplicationName("deltacat")
+    app.setOrganizationName("deltacat")
+    app.setApplicationDisplayName("DeltaCat")
     # Only claim a desktop file name if one is installed; the XDG portal complains otherwise.
     data_dirs = [os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))]
     data_dirs += os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")

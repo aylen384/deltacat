@@ -147,6 +147,9 @@ class MessagesModel(SyncListModel):
         "forwarded",
         "downloadAvailable",
         "canEdit",
+        "callVideo",
+        "callState",
+        "callDuration",
     ]
 
     hasMoreChanged = Signal()

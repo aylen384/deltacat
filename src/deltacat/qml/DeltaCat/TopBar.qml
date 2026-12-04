@@ -13,6 +13,7 @@ Rectangle {
 
     // Clicking the avatar/title opens group settings, or the user info in a 1:1 chat.
     readonly property bool clickable: !!info.isMulti || !!info.contactId
+    readonly property bool canCall: !!info.contactId && !!info.canSend && Backend.calls.available && !Backend.calls.active
 
     function openDetails() {
         if (info.isMulti)
@@ -81,6 +82,21 @@ Rectangle {
                 font.pointSize: Theme.fs(12)
                 elide: Text.ElideRight
             }
+        }
+
+        // Calls (1:1 chats)
+        IconButton {
+            visible: root.canCall
+            iconName: "call"
+            tip: qsTr("Voice call")
+            onClicked: Backend.calls.startCall(false)
+        }
+
+        IconButton {
+            visible: root.canCall
+            iconName: "video"
+            tip: qsTr("Video call")
+            onClicked: Backend.calls.startCall(true)
         }
 
         IconButton {

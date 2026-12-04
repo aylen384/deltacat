@@ -38,11 +38,15 @@ Item {
     required property bool forwarded
     required property bool downloadAvailable
     required property bool canEdit
+    required property bool callVideo
+    required property string callState
+    required property int callDuration
 
     property Item timeline
 
+    readonly property bool isCall: viewType === "Call"
     readonly property bool isImage: (viewType === "Image" || viewType === "Gif" || viewType === "Sticker") && file !== ""
-    readonly property bool isFile: !isImage && file !== ""
+    readonly property bool isFile: !isImage && !isCall && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
     readonly property int metaWidth: 76
 
@@ -227,6 +231,13 @@ Item {
                     active: root.isFile
                     visible: active
                     sourceComponent: fileComponent
+                }
+
+                Loader {
+                    Layout.preferredWidth: Math.min(content.width, 260)
+                    active: root.isCall
+                    visible: active
+                    sourceComponent: callComponent
                 }
 
                 Loader {
@@ -505,6 +516,113 @@ Item {
 
             TapHandler {
                 onTapped: Qt.openUrlExternally(root.file)
+            }
+        }
+    }
+
+    Component {
+        id: callComponent
+
+        Rectangle {
+            id: callCard
+
+            readonly property bool failed: root.callState === "missed" || root.callState === "declined" || root.callState === "canceled"
+            readonly property bool ringingIncoming: !root.outgoing && root.callState === "alerting"
+            readonly property bool canCallBack: Backend.calls.available && !Backend.calls.active
+                                               && !!Backend.chatInfo.contactId && !!Backend.chatInfo.canSend
+            readonly property bool clickable: ringingIncoming ? Backend.calls.available && !Backend.calls.active : canCallBack
+
+            implicitHeight: 56
+            radius: 4
+            color: callHover.hovered && clickable ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 10
+
+                Rectangle {
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    radius: 20
+                    color: callCard.failed ? Theme.red : Theme.highlight
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        color: "white"
+                        iconName: root.callState === "missed" ? "callMissed" : root.callVideo ? "video" : "call"
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: {
+                            switch (root.callState) {
+                            case "missed":
+                                return qsTr("Missed call")
+                            case "declined":
+                                return qsTr("Declined call")
+                            case "canceled":
+                                return qsTr("Canceled call")
+                            default:
+                                return root.callVideo ? qsTr("Video call") : qsTr("Audio call")
+                            }
+                        }
+                        color: Theme.text
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: text !== ""
+                        text: {
+                            switch (root.callState) {
+                            case "completed": {
+                                const mins = Math.floor(root.callDuration / 60)
+                                if (mins < 1)
+                                    return qsTr("Less than 1 minute")
+                                return mins === 1 ? qsTr("1 minute") : qsTr("%1 minutes").arg(mins)
+                            }
+                            case "alerting":
+                                return root.outgoing ? qsTr("Ringing…") : qsTr("Incoming call")
+                            case "active":
+                                return qsTr("Ongoing call")
+                            default:
+                                return ""
+                            }
+                        }
+                        color: Theme.buttonText
+                        font.pointSize: Theme.fs(12)
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+
+            HoverHandler {
+                id: callHover
+                cursorShape: callCard.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+            }
+
+            ToolTip.visible: callHover.hovered && callCard.clickable
+            ToolTip.delay: 400
+            ToolTip.text: callCard.ringingIncoming ? qsTr("Answer") : qsTr("Call back")
+
+            TapHandler {
+                onTapped: {
+                    if (!callCard.clickable)
+                        return
+                    if (callCard.ringingIncoming)
+                        Backend.calls.answerMessage(root.msgId)
+                    else
+                        Backend.calls.startCall(root.callVideo)
+                }
             }
         }
     }

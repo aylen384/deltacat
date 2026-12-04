@@ -106,7 +106,7 @@ Rectangle {
             onEncryptionInfoRequested: tl.textDialogRequested(qsTr("Encryption info"), Backend.encryptionInfo())
             onDeleteChatRequested: {
                 const chatId = Backend.currentChatId
-                tl.confirmRequested(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device?"), qsTr("Delete"), () => Backend.deleteChat(chatId))
+                tl.confirmRequested(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device? Groups and channels are left first, so the others see you're gone."), qsTr("Delete"), () => Backend.deleteChat(chatId))
             }
             onMembersRequested: groupDialog.open()
             onUserRequested: contactId => userDialog.show(contactId)

@@ -182,7 +182,7 @@ ApplicationWindow {
                     const acc = Backend.currentAccountId
                     confirmDialog.ask(qsTr("Remove profile"), qsTr("Remove the profile %1 and all its messages from this device? This can't be undone.").arg(Backend.selfInfo.name || ""), qsTr("Remove"), () => Backend.removeAccount(acc))
                 }
-                onDeleteChatRequested: chatId => confirmDialog.ask(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device?"), qsTr("Delete"), () => Backend.deleteChat(chatId))
+                onDeleteChatRequested: chatId => confirmDialog.ask(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device? Groups and channels are left first, so the others see you're gone."), qsTr("Delete"), () => Backend.deleteChat(chatId))
             }
 
             Timeline {
@@ -224,6 +224,13 @@ ApplicationWindow {
 
     SettingsDialog {
         id: settingsDialog
+    }
+
+    // Call window; loaded by URL so QtWebEngine is only needed while calling.
+    Loader {
+        id: callWindowLoader
+        active: Backend.calls.active && Backend.calls.available
+        source: "DeltaCat/CallWindow.qml"
     }
 
     InviteDialog {

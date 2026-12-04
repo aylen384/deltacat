@@ -1,8 +1,6 @@
 import base64
 import logging
 import os
-import shutil
-import subprocess
 import threading
 import unicodedata
 
@@ -10,7 +8,9 @@ from deltachat_rpc_client import Rpc
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+from . import notifications
 from .avatars import avatar_file
+from .calls import Calls
 from .models import AccountsModel, ChatsModel, MessagesModel
 from .settings import Settings
 from .util import (
@@ -160,6 +160,7 @@ class Backend(QObject):
         self._closing = False
 
         self._settings = Settings(self)
+        self._calls = Calls(self)
         self._accounts = AccountsModel(self)
         self._chats = ChatsModel(self)
         self._messages = MessagesModel(self)
@@ -235,6 +236,11 @@ class Backend(QObject):
             self._mark("accounts")
         if kind == "IncomingMsg":
             self._notify(acc, chat_id, ev.get("msgId"))
+        if kind in ("IncomingCall", "IncomingCallAccepted", "OutgoingCallAccepted", "CallEnded"):
+            self._calls.on_event(acc, kind, ev)
+            # Call messages show the call state, which these events change.
+            if acc == self._acc and self._chat:
+                self._mark("messages")
         if acc != self._acc:
             return
 
@@ -313,14 +319,35 @@ class Backend(QObject):
         except Exception:
             logging.exception("refresh failed")
 
+    def notify_call(self, acc, chat_id, name, video):
+        """Notification for an incoming call (the call window also opens).
+        Returns the notification id, so it can be closed when the call is answered or missed."""
+        if not self._settings.notificationsEnabled:
+            return 0
+        try:
+            chat = self._rpc.get_basic_chat_info(acc, chat_id)
+            icon = avatar_file(chat.get("profileImage") or "", name, chat.get("color"))
+        except Exception:
+            icon = ""
+        return notifications.notify(
+            name or "Call",
+            "Incoming video call" if video else "Incoming call",
+            icon,
+            urgency=notifications.URGENCY_CRITICAL,
+            timeout_ms=0,  # stays until we close it
+        )
+
     def _notify(self, acc, chat_id, msg_id):
-        if not msg_id or not shutil.which("notify-send") or not self._settings.notificationsEnabled:
+        if not msg_id or not self._settings.notificationsEnabled:
             return
         if self._window_active and acc == self._acc and chat_id == self._chat:
             return
         try:
             chat = self._rpc.get_basic_chat_info(acc, chat_id)
             if chat.get("isMuted"):
+                return
+            # Calls get their own notification (see notify_call), which is closed again.
+            if self._rpc.get_message(acc, msg_id).get("viewType") == "Call":
                 return
             info = self._rpc.get_message_notification_info(acc, msg_id)
         except Exception:
@@ -329,14 +356,13 @@ class Backend(QObject):
         if info.get("summaryPrefix"):
             body = f"{info['summaryPrefix']}: {body}"
         title = info.get("chatName") or "New message"
-        cmd = ["notify-send", "-a", "DeltaCat", title, body]
         try:
             # Round chat avatar (or colored initial), like in the chat list.
             icon = avatar_file(info.get("chatProfileImage") or "", title, chat.get("color"))
-            cmd[1:1] = ["-i", icon]
         except Exception:
             logging.exception("could not create notification icon")
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            icon = ""
+        notifications.notify(title, body, icon)
 
     # ---------------------------------------------------------------- loading
 
@@ -561,6 +587,13 @@ class Backend(QObject):
             text = m.get("text") or ""
             view_type = m.get("viewType", "Text")
             file = m.get("file") or ""
+            call = {}
+            if view_type == "Call":
+                try:
+                    call = self._rpc.call_info(acc, mid) or {}
+                except Exception:
+                    logging.debug("call_info failed for %s", mid, exc_info=True)
+            call_state = call.get("state") or {}
             if m.get("state") == 10 and not outgoing:
                 fresh.append(mid)
             items.append(
@@ -568,7 +601,8 @@ class Backend(QObject):
                     "key": mid,
                     "msgId": mid,
                     "isInfo": is_info,
-                    "text": rich_text(text, LINK_COLOR),
+                    # Call messages are drawn as a call card instead of core's text.
+                    "text": "" if view_type == "Call" else rich_text(text, LINK_COLOR),
                     "plainText": text,
                     "emojiOnly": view_type == "Text" and is_emoji_only(text),
                     "senderId": from_id,
@@ -600,6 +634,9 @@ class Backend(QObject):
                     "forwarded": bool(m.get("isForwarded")),
                     "downloadAvailable": m.get("downloadState") == "Available",
                     "canEdit": outgoing and view_type == "Text" and not is_info and not m.get("isForwarded"),
+                    "callVideo": bool(call.get("hasVideo")),
+                    "callState": (call_state.get("kind") or "").lower(),
+                    "callDuration": call_state.get("duration") or 0,
                 }
             )
             prev = m
@@ -646,6 +683,7 @@ class Backend(QObject):
 
     accounts = Property(QObject, lambda self: self._accounts, constant=True)
     settings = Property(QObject, lambda self: self._settings, constant=True)
+    calls = Property(QObject, lambda self: self._calls, constant=True)
     chats = Property(QObject, lambda self: self._chats, constant=True)
     messages = Property(QObject, lambda self: self._messages, constant=True)
     currentAccountId = Property(int, lambda self: self._acc, notify=accountChanged)
@@ -1305,6 +1343,14 @@ class Backend(QObject):
 
     @Slot(int)
     def deleteChat(self, chat_id):
+        """Delete a chat; groups and channels you're still in are left first, so the
+        other members see that you're gone (instead of you silently disappearing)."""
+        try:
+            chat = self._rpc.get_full_chat_by_id(self._acc, chat_id)
+            if chat.get("chatType") in ("Group", "InBroadcast") and chat.get("selfInGroup"):
+                self._rpc.leave_group(self._acc, chat_id)
+        except Exception as e:
+            self.notice.emit(error_text(e))
         self._call(self._rpc.delete_chat, self._acc, chat_id)
         if chat_id == self._chat:
             self.selectChat(0)
