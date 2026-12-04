@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=DeltaCat
+GenericName=Messenger
+Comment=Delta Chat client
+Exec=deltacat %u
+Icon=deltacat
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+Keywords=deltachat;chat;chatmail;email;encrypted;
+MimeType=x-scheme-handler/openpgp4fpr;x-scheme-handler/dcaccount;x-scheme-handler/dclogin;
+StartupWMClass=DeltaCat
+StartupNotify=true

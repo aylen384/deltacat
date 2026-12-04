@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run DeltaCat from this source checkout without installing it.
+here=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" exec "${PYTHON:-python3}" -m deltacat "$@"

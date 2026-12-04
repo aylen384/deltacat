@@ -1,0 +1,1471 @@
+import base64
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import unicodedata
+
+from deltachat_rpc_client import Rpc
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+
+from .avatars import avatar_file
+from .models import AccountsModel, ChatsModel, MessagesModel
+from .settings import Settings
+from .util import (
+    chatlist_time,
+    dialog_time,
+    day_key,
+    day_label,
+    error_text,
+    full_time,
+    human_size,
+    is_emoji_only,
+    msg_time,
+    rich_text,
+)
+
+PAGE_SIZE = 150
+SELF_ID = 1
+DEVICE_ID = 5
+ARCHIVED_ONLY = 0x01
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+STATE_NAMES = {18: "pending", 20: "pending", 24: "failed", 26: "delivered", 28: "read"}
+LINK_COLOR = "#38a3d8"
+
+# Extra search words for popular emoji (Unicode names are often old-fashioned).
+EMOJI_KEYWORDS = {
+    "❤️": "red heart love",
+    "😂": "lol laugh tears joy",
+    "🤣": "lol rofl laugh",
+    "👍": "like ok yes good",
+    "👎": "dislike no bad",
+    "🎉": "party tada celebrate",
+    "🥳": "party celebrate",
+    "🙏": "please thanks thank you pray",
+    "😮": "wow surprised",
+    "😢": "sad cry",
+    "😭": "cry sob sad",
+    "🔥": "fire lit hot",
+    "💯": "hundred perfect",
+    "🤔": "thinking hmm",
+    "😍": "love heart eyes",
+    "🥰": "love hearts",
+    "😊": "smile happy blush",
+    "😀": "smile happy",
+    "😃": "smile happy",
+    "🙂": "smile",
+    "😉": "wink",
+    "😎": "cool sunglasses",
+    "👋": "hi hello bye wave",
+    "👏": "clap applause bravo",
+    "🤷": "shrug dunno",
+    "🤦": "facepalm",
+    "😡": "angry mad",
+    "😠": "angry mad",
+    "😴": "sleep tired",
+    "✅": "done check yes",
+    "✔️": "done check yes",
+    "❌": "no wrong cross",
+    "👀": "eyes look",
+    "💩": "poop",
+    "☕": "coffee tea",
+    "🍺": "beer",
+    "🍻": "beer cheers",
+    "🥂": "cheers champagne",
+    "🍕": "pizza",
+    "🎂": "birthday cake",
+    "🎁": "gift present",
+    "💪": "strong muscle",
+    "🤝": "handshake deal",
+    "🙈": "monkey see no evil",
+    "😘": "kiss",
+    "😅": "sweat phew",
+    "😬": "grimace awkward",
+    "🤯": "mind blown",
+}
+
+
+def clean_login_params(params):
+    """EnteredLoginParam from QML: trim strings, drop empty values, ports as ints."""
+    out = {}
+    for key, value in dict(params).items():
+        if isinstance(value, str):
+            value = value if key.lower().endswith("password") else value.strip()
+            if value == "":
+                continue
+        if value is None:
+            continue
+        if key.endswith("Port"):
+            value = int(value)
+        out[key] = value
+    out.setdefault("password", "")
+    return out
+
+
+class EventRpc(Rpc):
+    """Rpc client that hands every core event to a callback instead of per-account queues."""
+
+    def __init__(self, on_event, **kwargs):
+        super().__init__(**kwargs)
+        self._on_event = on_event
+
+    def events_loop(self):
+        try:
+            while events := self.get_next_event_batch():
+                for event in events:
+                    self._on_event(event["contextId"], event["event"])
+                if self.closing:
+                    return
+        except Exception:
+            if not self.closing and self.process.poll() is None:
+                logging.exception("Exception in the event loop")
+
+
+class Backend(QObject):
+    eventArrived = Signal(int, object)
+    asyncDone = Signal(object, object)
+    notice = Signal(str)
+    inviteRequested = Signal("QVariantMap")
+    # A Delta Chat link to open (command line / clicked in another app).
+    urlRequested = Signal(str)
+
+    accountChanged = Signal()
+    chatChanged = Signal()
+    selfInfoChanged = Signal()
+    chatInfoChanged = Signal()
+    replyChanged = Signal()
+    loginChanged = Signal()
+    startupErrorChanged = Signal()
+    archivedChanged = Signal()
+    connectivityChanged = Signal()
+
+    def __init__(self, accounts_dir, parent=None):
+        super().__init__(parent)
+        self._accounts_dir = accounts_dir
+        self._rpc = None
+        self._acc = 0
+        self._chat = 0
+        self._self_info = {}
+        self._chat_info = {}
+        self._reply = {}
+        self._login = {"busy": False, "progress": 0, "status": "", "error": ""}
+        self._startup_error = ""
+        self._archived = False
+        self._query = ""
+        self._limit = PAGE_SIZE
+        self._window_active = True
+        self._connectivity = 0
+        self._closing = False
+
+        self._settings = Settings(self)
+        self._accounts = AccountsModel(self)
+        self._chats = ChatsModel(self)
+        self._messages = MessagesModel(self)
+
+        self._dirty = set()
+        self._flush_timer = QTimer(self, singleShot=True, interval=40)
+        self._flush_timer.timeout.connect(self._flush)
+
+        self.eventArrived.connect(self._on_event)
+        self.asyncDone.connect(lambda cb, res: cb and cb(res))
+
+    # ---------------------------------------------------------------- startup
+
+    def start(self):
+        try:
+            self._rpc = EventRpc(self.eventArrived.emit, accounts_dir=self._accounts_dir)
+            self._rpc.start()
+        except Exception as e:
+            self._rpc = None
+            self._startup_error = error_text(e)
+            self.startupErrorChanged.emit()
+            return
+        ids = self._rpc.get_all_account_ids()
+        if not ids:
+            ids = [self._rpc.add_account()]
+        selected = self._rpc.get_selected_account_id()
+        self._rpc.start_io_for_all_accounts()
+        self._select_account(selected if selected in ids else ids[0])
+
+    def shutdown(self):
+        self._closing = True
+        if self._rpc:
+            self._rpc.close()
+            self._rpc = None
+
+    def _async(self, fn, on_done=None, on_error=None):
+        def run():
+            try:
+                res = fn()
+            except Exception as e:
+                self.asyncDone.emit(on_error or (lambda err: self.notice.emit(error_text(err))), e)
+            else:
+                self.asyncDone.emit(on_done, res)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _call(self, fn, *args):
+        """Call an RPC method, report errors to the UI and return None on failure."""
+        try:
+            return fn(*args)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return None
+
+    # ---------------------------------------------------------------- events
+
+    def _on_event(self, acc, ev):
+        if self._closing or not self._rpc:
+            return
+        kind = ev.get("kind")
+        chat_id = ev.get("chatId", 0)
+
+        if kind in (
+            "AccountsChanged",
+            "AccountsItemChanged",
+            "IncomingMsg",
+            "IncomingMsgBunch",
+            "MsgsNoticed",
+            "MsgsChanged",
+            "ChatlistItemChanged",
+            "ChatModified",
+        ):
+            self._mark("accounts")
+        if kind == "IncomingMsg":
+            self._notify(acc, chat_id, ev.get("msgId"))
+        if acc != self._acc:
+            return
+
+        self._settings.on_event(kind, ev)
+
+        if kind == "ImexProgress" and self._login.get("busy"):
+            self._set_login(progress=ev.get("progress", 0))
+
+        if kind == "ConfigureProgress":
+            progress = ev.get("progress", 0)
+            self._set_login(progress=progress, status=ev.get("comment") or self._login["status"])
+            if progress == 1000:
+                self._mark("self", "chats", "accounts")
+        elif kind == "ConnectivityChanged":
+            self._mark("connectivity")
+        elif kind in ("SelfavatarChanged", "ConfigSynced", "TransportsModified"):
+            self._mark("self", "accounts")
+
+        if kind in (
+            "ChatlistChanged",
+            "ChatlistItemChanged",
+            "ChatModified",
+            "ChatDeleted",
+            "ContactsChanged",
+            "IncomingMsg",
+            "MsgsNoticed",
+            "MsgsChanged",
+            "MsgRead",
+            "MsgDelivered",
+            "MsgFailed",
+            "MsgDeleted",
+            "ReactionsChanged",
+        ):
+            self._mark("chats")
+
+        if self._chat and chat_id in (0, self._chat):
+            if kind in (
+                "MsgsChanged",
+                "IncomingMsg",
+                "MsgDelivered",
+                "MsgRead",
+                "MsgFailed",
+                "MsgDeleted",
+                "ReactionsChanged",
+                "IncomingReaction",
+                "ChatEphemeralTimerModified",
+            ):
+                self._mark("messages")
+            if kind in ("ChatModified", "ContactsChanged"):
+                self._mark("chatinfo", "messages")
+        if kind == "ChatDeleted" and chat_id == self._chat:
+            self.selectChat(0)
+
+    def _mark(self, *what):
+        self._dirty.update(what)
+        if not self._flush_timer.isActive():
+            self._flush_timer.start()
+
+    def _flush(self):
+        dirty, self._dirty = self._dirty, set()
+        if not self._rpc:
+            return
+        try:
+            if "self" in dirty:
+                self._load_self()
+            if "connectivity" in dirty:
+                self._load_connectivity()
+            if "accounts" in dirty:
+                self._load_accounts()
+            if "chats" in dirty:
+                self._load_chats()
+            if "chatinfo" in dirty:
+                self._load_chat_info()
+            if "messages" in dirty:
+                self._load_messages()
+        except Exception:
+            logging.exception("refresh failed")
+
+    def _notify(self, acc, chat_id, msg_id):
+        if not msg_id or not shutil.which("notify-send") or not self._settings.notificationsEnabled:
+            return
+        if self._window_active and acc == self._acc and chat_id == self._chat:
+            return
+        try:
+            chat = self._rpc.get_basic_chat_info(acc, chat_id)
+            if chat.get("isMuted"):
+                return
+            info = self._rpc.get_message_notification_info(acc, msg_id)
+        except Exception:
+            return
+        body = info.get("summaryText") or ""
+        if info.get("summaryPrefix"):
+            body = f"{info['summaryPrefix']}: {body}"
+        title = info.get("chatName") or "New message"
+        cmd = ["notify-send", "-a", "DeltaCat", title, body]
+        try:
+            # Round chat avatar (or colored initial), like in the chat list.
+            icon = avatar_file(info.get("chatProfileImage") or "", title, chat.get("color"))
+            cmd[1:1] = ["-i", icon]
+        except Exception:
+            logging.exception("could not create notification icon")
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # ---------------------------------------------------------------- loading
+
+    def _load_accounts(self):
+        items = []
+        for acc in self._rpc.get_all_account_ids():
+            info = self._rpc.get_account_info(acc)
+            configured = info.get("kind") == "Configured"
+            addr = self._rpc.get_config(acc, "addr") or "" if configured else ""
+            unread = len(self._rpc.get_fresh_msgs(acc)) if configured else 0
+            items.append(
+                {
+                    "key": acc,
+                    "accountId": acc,
+                    "name": info.get("displayName") or addr or "New profile",
+                    "addr": addr,
+                    # Profile description; core syncs it between your devices.
+                    "status": (self._rpc.get_config(acc, "selfstatus") or "").strip() if configured else "",
+                    "avatar": info.get("profileImage") or "",
+                    "color": info.get("color") or LINK_COLOR,
+                    "unread": unread,
+                    "configured": configured,
+                }
+            )
+        self._accounts.sync(items)
+
+    def _load_self(self):
+        acc = self._acc
+        configured = self._rpc.is_configured(acc)
+        info = self._rpc.get_account_info(acc)
+        addr = (self._rpc.get_config(acc, "addr") or "") if configured else ""
+        name = self._rpc.get_config(acc, "displayname") or ""
+        self._self_info = {
+            "accountId": acc,
+            "configured": configured,
+            "name": name or addr,
+            "displayName": name,
+            "addr": addr,
+            "avatar": self._rpc.get_config(acc, "selfavatar") or "",
+            "color": info.get("color") or LINK_COLOR,
+        }
+        self.selfInfoChanged.emit()
+
+    def _load_connectivity(self):
+        value = self._rpc.get_connectivity(self._acc) if self._self_info.get("configured") else 0
+        if value != self._connectivity:
+            self._connectivity = value
+            self.connectivityChanged.emit()
+
+    def _load_chats(self):
+        if not self._self_info.get("configured"):
+            self._chats.clear()
+            return
+        acc = self._acc
+        flags = ARCHIVED_ONLY if self._archived else 0
+        entries = self._rpc.get_chatlist_entries(acc, flags, self._query or None, None)
+        fetched = self._rpc.get_chatlist_items_by_entries(acc, entries) if entries else {}
+        items = []
+        for cid in entries:
+            it = fetched.get(str(cid)) or fetched.get(cid)
+            if not it:
+                continue
+            if it.get("kind") == "ArchiveLink":
+                items.append(
+                    {
+                        "key": "archive",
+                        "chatId": -1,
+                        "isArchiveLink": True,
+                        "name": "Archived chats",
+                        "avatar": "",
+                        "color": "#666a73",
+                        "summary": "",
+                        "time": "",
+                        "unread": it.get("freshMessageCounter", 0),
+                        "muted": False,
+                        "pinned": False,
+                        "isGroup": False,
+                        "isContactRequest": False,
+                        "msgState": "",
+                    }
+                )
+                continue
+            if it.get("kind") != "ChatListItem":
+                continue
+            prefix, text = it.get("summaryText1") or "", it.get("summaryText2") or ""
+            items.append(
+                {
+                    "key": cid,
+                    "chatId": cid,
+                    "isArchiveLink": False,
+                    "name": it.get("name", ""),
+                    "avatar": it.get("avatarPath") or "",
+                    "color": it.get("color") or LINK_COLOR,
+                    "summary": f"{prefix}: {text}" if prefix and text else (text or prefix),
+                    "time": chatlist_time(it.get("lastUpdated")),
+                    "unread": it.get("freshMessageCounter", 0),
+                    "muted": it.get("isMuted", False),
+                    "pinned": it.get("isPinned", False),
+                    "isGroup": it.get("isGroup", False),
+                    "isContactRequest": it.get("isContactRequest", False),
+                    "msgState": STATE_NAMES.get(it.get("summaryStatus"), ""),
+                }
+            )
+        self._chats.sync(items)
+
+    def _load_chat_info(self):
+        if not self._chat:
+            self._chat_info = {}
+            self.chatInfoChanged.emit()
+            return
+        acc = self._acc
+        try:
+            chat = self._rpc.get_full_chat_by_id(acc, self._chat)
+        except Exception:
+            self._chat = 0
+            self._chat_info = {}
+            self.chatChanged.emit()
+            self.chatInfoChanged.emit()
+            return
+        chat_type = chat.get("chatType")
+        contacts = chat.get("contactIds", [])
+        is_multi = chat_type in ("Group", "OutBroadcast", "InBroadcast", "Mailinglist")
+        description = ""
+        if chat_type in ("Group", "OutBroadcast", "InBroadcast"):
+            try:
+                description = self._rpc.get_chat_description(acc, self._chat) or ""
+            except Exception:
+                description = ""
+        member_count = len([c for c in contacts if c != SELF_ID]) if chat_type == "OutBroadcast" else len(contacts)
+        if chat_type == "OutBroadcast":
+            members_text = f"{member_count} recipients"
+        else:
+            members_text = f"{member_count} members"
+        if chat.get("isSelfTalk"):
+            subtitle = "Messages I sent to myself"
+        elif chat.get("isDeviceChat"):
+            subtitle = "Locally generated messages"
+        elif chat_type == "Single":
+            subtitle = ""
+        elif description:
+            subtitle = " ".join(description.split())
+        elif chat_type == "Mailinglist":
+            subtitle = chat.get("mailingListAddress") or "Mailing list"
+        elif chat_type == "InBroadcast":
+            subtitle = "Channel"
+        else:
+            subtitle = members_text
+        self_in = chat.get("selfInGroup", False)
+        # Unencrypted ("ad hoc") groups can't be managed; see FullChat.isEncrypted.
+        can_manage = chat.get("isEncrypted", False) and (
+            (chat_type == "Group" and self_in) or chat_type == "OutBroadcast"
+        )
+        self._chat_info = {
+            "chatId": self._chat,
+            "name": chat.get("name", ""),
+            "subtitle": subtitle,
+            "description": description,
+            "membersText": members_text,
+            "avatar": chat.get("profileImage") or "",
+            "color": chat.get("color") or LINK_COLOR,
+            "type": chat_type,
+            "isGroup": chat_type == "Group",
+            "isMulti": is_multi,
+            "canManage": can_manage,
+            "isEncrypted": chat.get("isEncrypted", False),
+            "isContactRequest": chat.get("isContactRequest", False),
+            "canSend": chat.get("canSend", False),
+            "isMuted": chat.get("isMuted", False),
+            "isPinned": chat.get("pinned", False),
+            "isArchived": chat.get("archived", False),
+            "isSelfTalk": chat.get("isSelfTalk", False),
+            "isDeviceChat": chat.get("isDeviceChat", False),
+            "selfInGroup": self_in,
+            "contactId": contacts[0] if chat_type == "Single" and contacts and not chat.get("isSelfTalk") and not chat.get("isDeviceChat") else 0,
+        }
+        self.chatInfoChanged.emit()
+
+    def _load_messages(self):
+        if not self._chat:
+            self._messages.clear()
+            self._messages.set_has_more(False)
+            return
+        acc, chat = self._acc, self._chat
+        ids = self._rpc.get_message_ids(acc, chat, False, False)
+        window = ids[-self._limit :]
+        fetched = self._rpc.get_messages(acc, window) if window else {}
+        self_name = self._self_info.get("name") or "Me"
+        self_avatar = self._self_info.get("avatar") or ""
+
+        items = []
+        prev = None
+        fresh = []
+        for mid in window:
+            m = fetched.get(str(mid)) or fetched.get(mid)
+            if not m or m.get("kind") != "message":
+                continue
+            ts = m.get("timestamp", 0)
+            from_id = m.get("fromId", 0)
+            outgoing = from_id == SELF_ID
+            is_info = bool(m.get("isInfo")) or from_id == 2
+            sender = m.get("sender") or {}
+            override = m.get("overrideSenderName")
+            if outgoing:
+                name, avatar = self_name, self_avatar
+            else:
+                name = f"~{override}" if override else sender.get("displayName", "")
+                avatar = "" if override else sender.get("profileImage") or ""
+            new_day = prev is None or day_key(prev["timestamp"]) != day_key(ts)
+            show_header = not is_info and (
+                new_day
+                or prev.get("isInfo")
+                or prev.get("fromId") != from_id
+                or prev.get("overrideSenderName") != override
+                or ts - prev.get("timestamp", 0) > 300
+            )
+            quote = m.get("quote") or {}
+            quote_sender = quote.get("authorDisplayName") or ""
+            quoted = fetched.get(str(quote.get("messageId"))) if quote.get("messageId") else None
+            if quoted and quoted.get("fromId") == SELF_ID:
+                quote_sender = self_name
+            reactions = (m.get("reactions") or {}).get("reactions") or []
+            text = m.get("text") or ""
+            view_type = m.get("viewType", "Text")
+            file = m.get("file") or ""
+            if m.get("state") == 10 and not outgoing:
+                fresh.append(mid)
+            items.append(
+                {
+                    "key": mid,
+                    "msgId": mid,
+                    "isInfo": is_info,
+                    "text": rich_text(text, LINK_COLOR),
+                    "plainText": text,
+                    "emojiOnly": view_type == "Text" and is_emoji_only(text),
+                    "senderId": from_id,
+                    "senderName": name,
+                    "senderColor": sender.get("color") or LINK_COLOR,
+                    "senderAvatar": avatar,
+                    "outgoing": outgoing,
+                    "time": msg_time(ts),
+                    "fullTime": full_time(ts),
+                    "daySeparator": day_label(ts) if new_day else "",
+                    "showHeader": show_header,
+                    "viewType": view_type,
+                    "file": QUrl.fromLocalFile(file).toString() if file else "",
+                    "fileName": m.get("fileName") or "",
+                    "fileSize": human_size(m.get("fileBytes")),
+                    "imgWidth": m.get("dimensionsWidth") or 0,
+                    "imgHeight": m.get("dimensionsHeight") or 0,
+                    "quoteText": quote.get("text") or "",
+                    "quoteSender": quote_sender,
+                    "quoteColor": quote.get("authorDisplayColor") or LINK_COLOR,
+                    "quoteMsgId": quote.get("messageId") or 0,
+                    "deliveryState": STATE_NAMES.get(m.get("state"), "") if outgoing else "",
+                    "error": m.get("error") or "",
+                    "reactions": [
+                        {"emoji": r["emoji"], "count": r["count"], "mine": r.get("isFromSelf", False)}
+                        for r in reactions
+                    ],
+                    "edited": bool(m.get("isEdited")),
+                    "forwarded": bool(m.get("isForwarded")),
+                    "downloadAvailable": m.get("downloadState") == "Available",
+                    "canEdit": outgoing and view_type == "Text" and not is_info and not m.get("isForwarded"),
+                }
+            )
+            prev = m
+        items.reverse()
+        self._messages.set_has_more(len(ids) > len(window))
+        self._messages.sync(items)
+        if self._window_active:
+            self._mark_seen(fresh)
+
+    def _mark_seen(self, fresh=None):
+        if not self._chat:
+            return
+        try:
+            if fresh:
+                self._rpc.markseen_msgs(self._acc, fresh)
+            self._rpc.marknoticed_chat(self._acc, self._chat)
+        except Exception:
+            logging.exception("marking messages seen failed")
+
+    def _select_account(self, acc):
+        self._acc = acc
+        self._chat = 0
+        self._archived = False
+        self._query = ""
+        self._reply = {}
+        self._rpc.select_account(acc)
+        self._load_self()
+        self._set_login(busy=False, progress=0, status="", error="")
+        self.accountChanged.emit()
+        self.chatChanged.emit()
+        self.archivedChanged.emit()
+        self.replyChanged.emit()
+        self._load_connectivity()
+        self._load_accounts()
+        self._load_chats()
+        self._load_chat_info()
+        self._load_messages()
+
+    def _set_login(self, **kwargs):
+        self._login = {**self._login, **kwargs}
+        self.loginChanged.emit()
+
+    # ---------------------------------------------------------------- properties
+
+    accounts = Property(QObject, lambda self: self._accounts, constant=True)
+    settings = Property(QObject, lambda self: self._settings, constant=True)
+    chats = Property(QObject, lambda self: self._chats, constant=True)
+    messages = Property(QObject, lambda self: self._messages, constant=True)
+    currentAccountId = Property(int, lambda self: self._acc, notify=accountChanged)
+    currentChatId = Property(int, lambda self: self._chat, notify=chatChanged)
+    selfInfo = Property("QVariantMap", lambda self: self._self_info, notify=selfInfoChanged)
+    chatInfo = Property("QVariantMap", lambda self: self._chat_info, notify=chatInfoChanged)
+    reply = Property("QVariantMap", lambda self: self._reply, notify=replyChanged)
+    login = Property("QVariantMap", lambda self: self._login, notify=loginChanged)
+    startupError = Property(str, lambda self: self._startup_error, notify=startupErrorChanged)
+    showArchived = Property(bool, lambda self: self._archived, notify=archivedChanged)
+    connectivity = Property(int, lambda self: self._connectivity, notify=connectivityChanged)
+    accountsDir = Property(str, lambda self: os.path.abspath(self._accounts_dir), constant=True)
+
+    # ---------------------------------------------------------------- navigation
+
+    @Slot(int)
+    def selectAccount(self, acc):
+        if acc != self._acc:
+            self._select_account(acc)
+
+    @Slot(int)
+    def selectChat(self, chat_id):
+        if chat_id == -1:
+            self.setShowArchived(True)
+            return
+        if chat_id == self._chat:
+            return
+        self._chat = chat_id
+        self._limit = PAGE_SIZE
+        self._reply = {}
+        self.replyChanged.emit()
+        self.chatChanged.emit()
+        self._load_chat_info()
+        self._load_messages()
+
+    @Slot(str, result="QVariantList")
+    def searchChats(self, query):
+        """Chats matching `query` (all chats incl. archived when empty) for the Ctrl+K switcher."""
+        acc = self._acc
+        try:
+            entries = self._rpc.get_chatlist_entries(acc, 0x02, query.strip() or None, None)
+            fetched = self._rpc.get_chatlist_items_by_entries(acc, entries[:50]) if entries else {}
+        except Exception:
+            return []
+        results = []
+        for cid in entries[:50]:
+            it = fetched.get(str(cid)) or fetched.get(cid)
+            if not it or it.get("kind") != "ChatListItem":
+                continue
+            results.append(
+                {
+                    "chatId": cid,
+                    "name": it.get("name", ""),
+                    "avatar": it.get("avatarPath") or "",
+                    "color": it.get("color") or LINK_COLOR,
+                    "unread": it.get("freshMessageCounter", 0),
+                    "archived": it.get("isArchived", False),
+                }
+            )
+        return results
+
+    @Slot(bool)
+    def setShowArchived(self, value):
+        self._archived = value
+        self.archivedChanged.emit()
+        self._load_chats()
+
+    @Slot(str)
+    def setChatFilter(self, query):
+        self._query = query.strip()
+        self._load_chats()
+
+    @Slot()
+    def loadOlder(self):
+        if self._messages.hasMore:
+            self._limit += PAGE_SIZE
+            self._load_messages()
+
+    @Slot(bool)
+    def setWindowActive(self, active):
+        self._window_active = active
+        if active and self._chat:
+            self._mark("messages")
+
+    # ---------------------------------------------------------------- sending
+
+    @Slot(str)
+    def sendText(self, text):
+        text = text.strip()
+        if not text or not self._chat:
+            return
+        edit_id = self._reply.get("editId")
+        if edit_id:
+            self._call(self._rpc.send_edit_request, self._acc, edit_id, text)
+        else:
+            data = {"text": text}
+            if self._reply.get("msgId"):
+                data["quotedMessageId"] = self._reply["msgId"]
+            self._call(self._rpc.send_msg, self._acc, self._chat, data)
+        self.clearReply()
+
+    @Slot(str)
+    def sendFile(self, url):
+        path = QUrl(url).toLocalFile() if "://" in url else url
+        if not path or not self._chat:
+            return
+        acc, chat = self._acc, self._chat
+        ext = os.path.splitext(path)[1].lower()
+        data = {
+            "file": path,
+            "filename": os.path.basename(path),
+            "viewtype": "Gif" if ext == ".gif" else "Image" if ext in IMAGE_EXTS else "File",
+        }
+        if self._reply.get("msgId"):
+            data["quotedMessageId"] = self._reply["msgId"]
+        self.clearReply()
+        self._async(lambda: self._rpc.send_msg(acc, chat, data))
+
+    @Slot(int)
+    def replyTo(self, msg_id):
+        self._reply = self._quote_info(msg_id)
+        self.replyChanged.emit()
+
+    @Slot(int, result=str)
+    def startEdit(self, msg_id):
+        info = self._quote_info(msg_id)
+        if not info:
+            return ""
+        self._reply = {**info, "msgId": 0, "editId": msg_id}
+        self.replyChanged.emit()
+        return info.get("fullText", "")
+
+    @Slot(result=str)
+    def editLastMessage(self):
+        for it in self._messages.items():
+            if it["canEdit"]:
+                return self.startEdit(it["msgId"])
+        return ""
+
+    @Slot()
+    def clearReply(self):
+        if self._reply:
+            self._reply = {}
+            self.replyChanged.emit()
+
+    def _quote_info(self, msg_id):
+        for it in self._messages.items():
+            if it["msgId"] == msg_id:
+                text = it["plainText"] or it["fileName"] or it["viewType"]
+                return {
+                    "msgId": msg_id,
+                    "sender": it["senderName"],
+                    "color": it["senderColor"],
+                    "text": text.replace("\n", " ")[:200],
+                    "fullText": it["plainText"],
+                }
+        return {}
+
+    @Slot(int, str)
+    def react(self, msg_id, emoji):
+        mine = []
+        for it in self._messages.items():
+            if it["msgId"] == msg_id:
+                mine = [r["emoji"] for r in it["reactions"] if r["mine"]]
+        self._call(self._rpc.send_reaction, self._acc, msg_id, [] if emoji in mine else [emoji])
+
+    @Slot(int, bool)
+    def deleteMessage(self, msg_id, for_all):
+        method = self._rpc.delete_messages_for_all if for_all else self._rpc.delete_messages
+        self._call(method, self._acc, [msg_id])
+
+    @Slot(int)
+    def downloadMessage(self, msg_id):
+        self._call(self._rpc.download_full_message, self._acc, msg_id)
+
+    @Slot(int, result=str)
+    def messageInfo(self, msg_id):
+        return self._call(self._rpc.get_message_info, self._acc, msg_id) or ""
+
+    @Slot(int, result="QVariantMap")
+    def messageDetails(self, msg_id):
+        """Data for the message info dialog: times, state, read receipts and the raw core info."""
+        acc = self._acc
+        try:
+            m = self._rpc.get_message(acc, msg_id)
+            receipts = self._rpc.get_message_read_receipts(acc, msg_id)
+            contacts = self._rpc.get_contacts_by_ids(acc, [r["contactId"] for r in receipts]) if receipts else {}
+            info = self._rpc.get_message_info(acc, msg_id)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return {}
+        outgoing = m.get("fromId") == SELF_ID
+        sender = m.get("sender") or {}
+        if outgoing:
+            sender_name = self._self_info.get("name") or "Me"
+            sender_avatar = self._self_info.get("avatar") or ""
+        else:
+            sender_name = sender.get("displayName", "")
+            sender_avatar = sender.get("profileImage") or ""
+        state = m.get("state")
+        state_text = {
+            10: "Fresh",
+            13: "Noticed",
+            16: "Seen",
+            18: "Preparing",
+            19: "Draft",
+            20: "Sending",
+            24: "Failed",
+            26: "Delivered",
+            28: "Read",
+        }.get(state, str(state))
+        read_by = []
+        for r in sorted(receipts, key=lambda r: r["timestamp"]):
+            c = contacts.get(str(r["contactId"])) or contacts.get(r["contactId"]) or {}
+            read_by.append(
+                {
+                    "name": c.get("displayName", ""),
+                    "address": c.get("address", ""),
+                    "avatar": c.get("profileImage") or "",
+                    "color": c.get("color") or LINK_COLOR,
+                    "time": dialog_time(r["timestamp"]),
+                }
+            )
+        received = m.get("receivedTimestamp") or 0
+        return {
+            "msgId": msg_id,
+            "outgoing": outgoing,
+            "senderName": sender_name,
+            "senderAvatar": sender_avatar,
+            "senderColor": sender.get("color") or LINK_COLOR,
+            "sent": dialog_time(m.get("timestamp", 0)),
+            "received": dialog_time(received) if received and not outgoing else "",
+            "state": state_text,
+            "encrypted": bool(m.get("showPadlock")),
+            "error": m.get("error") or "",
+            "readBy": read_by,
+            "info": info,
+        }
+
+    @Slot(int, str)
+    def saveFile(self, msg_id, url):
+        path = QUrl(url).toLocalFile()
+        if not path:
+            return
+        try:
+            self._rpc.save_msg_file(self._acc, msg_id, path)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+        else:
+            self.notice.emit(f"Saved to {path}")
+
+    @Slot("QVariantList", result="QVariantList")
+    def emojiNames(self, emojis):
+        """Lower-case Unicode names for emoji (sequences joined), used by the emoji search."""
+        names = []
+        for e in emojis:
+            parts = []
+            for ch in str(e):
+                if ch in "\ufe0f\ufe0e\u200d\u20e3":
+                    continue
+                try:
+                    parts.append(unicodedata.name(ch))
+                except ValueError:
+                    pass
+            name = " ".join(parts).lower().replace(" sign", "")
+            names.append(f"{name} {EMOJI_KEYWORDS.get(str(e), '')}".strip())
+        return names
+
+    @Slot(str)
+    def showNotice(self, text):
+        self.notice.emit(text)
+
+    @Slot(str)
+    def openUrl(self, url):
+        self.urlRequested.emit(url)
+
+    @Slot(result=str)
+    def clipboardText(self):
+        return QGuiApplication.clipboard().text()
+
+    @Slot(str)
+    def copyText(self, text):
+        QGuiApplication.clipboard().setText(text)
+
+    # ---------------------------------------------------------------- chats
+
+    @Slot(str, result=str)
+    def startChat(self, text):
+        text = text.strip()
+        if not text:
+            return "Enter an email address or an invite link"
+        acc = self._acc
+        try:
+            if "@" in text and ":" not in text:
+                contact = self._rpc.create_contact(acc, text, None)
+                chat = self._rpc.create_chat_by_contact_id(acc, contact)
+            else:
+                qr = self._rpc.check_qr(acc, text)
+                kind = qr.get("kind")
+                if kind in ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast"):
+                    chat = self._rpc.secure_join(acc, text)
+                elif kind == "addr":
+                    chat = self._rpc.create_chat_by_contact_id(acc, qr["contact_id"])
+                elif kind == "fprOk":
+                    chat = self._rpc.create_chat_by_contact_id(acc, qr["contact_id"])
+                else:
+                    return f"This link can't be used to start a chat ({kind})"
+        except Exception as e:
+            return error_text(e)
+        self._load_chats()
+        self.selectChat(chat)
+        return ""
+
+    @Slot(str, result=str)
+    def createGroup(self, name):
+        name = name.strip()
+        if not name:
+            return "Enter a group name"
+        try:
+            chat = self._rpc.create_group_chat(self._acc, name, False)
+        except Exception as e:
+            return error_text(e)
+        self._load_chats()
+        self.selectChat(chat)
+        return ""
+
+    def _contact_item(self, c):
+        return {
+            "contactId": c.get("id"),
+            "name": c.get("displayName", ""),
+            "address": c.get("address", ""),
+            "avatar": c.get("profileImage") or "",
+            "color": c.get("color") or LINK_COLOR,
+            "isSelf": c.get("id") == SELF_ID,
+        }
+
+    @Slot(result="QVariantList")
+    def chatMembers(self):
+        if not self._chat:
+            return []
+        try:
+            ids = self._rpc.get_chat_contacts(self._acc, self._chat)
+            contacts = self._rpc.get_contacts_by_ids(self._acc, ids) if ids else {}
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return []
+        items = []
+        for cid in ids:
+            c = contacts.get(str(cid)) or contacts.get(cid)
+            if c:
+                item = self._contact_item(c)
+                if item["isSelf"]:
+                    item["name"] = self._self_info.get("name") or item["name"]
+                    item["avatar"] = self._self_info.get("avatar") or item["avatar"]
+                items.append(item)
+        items.sort(key=lambda it: (not it["isSelf"], it["name"].lower()))
+        return items
+
+    @Slot(int, result="QVariantMap")
+    def contactInfo(self, contact_id):
+        """Data for the user info dialog."""
+        acc = self._acc
+        try:
+            c = self._rpc.get_contact(acc, contact_id)
+            chat_ids = []
+            dm_chat = None
+            if contact_id != SELF_ID:
+                dm_chat = self._rpc.get_chat_id_by_contact_id(acc, contact_id)
+                # Non-archived chats with this contact; the 1:1 chat always first.
+                chat_ids = self._rpc.get_chatlist_entries(acc, 0x02, None, contact_id)
+                if dm_chat:
+                    chat_ids.insert(0, dm_chat)
+                chat_ids = list(dict.fromkeys(chat_ids))
+            groups = []
+            if chat_ids:
+                fetched = self._rpc.get_chatlist_items_by_entries(acc, chat_ids)
+                for cid in chat_ids:
+                    it = fetched.get(str(cid)) or fetched.get(cid) or {}
+                    if it.get("kind") == "ChatListItem" and not it.get("isArchived"):
+                        groups.append(
+                            {
+                                "chatId": cid,
+                                "name": it.get("name", ""),
+                                "avatar": it.get("avatarPath") or "",
+                                "color": it.get("color") or LINK_COLOR,
+                            }
+                        )
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return {}
+        is_self = contact_id == SELF_ID
+        last_seen = c.get("lastSeen") or 0
+        return {
+            "contactId": contact_id,
+            "isSelf": is_self,
+            "name": (self._self_info.get("name") if is_self else None) or c.get("displayName", ""),
+            "authName": c.get("authName", ""),
+            "localName": c.get("name", "") if c.get("name") != c.get("authName") else "",
+            "avatar": (self._self_info.get("avatar") if is_self else None) or c.get("profileImage") or "",
+            "color": c.get("color") or LINK_COLOR,
+            "status": c.get("status", ""),
+            "lastSeen": dialog_time(last_seen) if last_seen else "",
+            "recentlySeen": c.get("freshness") == "RecentlySeen",
+            "isBlocked": c.get("isBlocked", False),
+            "isBot": c.get("isBot", False),
+            "encrypted": c.get("e2eeAvail", False),
+            "dmChatId": dm_chat or 0,
+            "commonGroups": groups,
+        }
+
+    @Slot(int)
+    def openContactChat(self, contact_id):
+        chat = self._call(self._rpc.create_chat_by_contact_id, self._acc, contact_id)
+        if chat:
+            if self._archived:
+                self.setShowArchived(False)
+            self._load_chats()
+            self.selectChat(chat)
+
+    @Slot(int, str)
+    def renameContact(self, contact_id, name):
+        self._call(self._rpc.change_contact_name, self._acc, contact_id, name.strip())
+        self._mark("chats", "chatinfo", "messages")
+
+    @Slot(int, bool)
+    def setContactBlocked(self, contact_id, blocked):
+        method = self._rpc.block_contact if blocked else self._rpc.unblock_contact
+        self._call(method, self._acc, contact_id)
+        self._mark("chats", "chatinfo")
+
+    @Slot(int, result=str)
+    def contactEncryptionInfo(self, contact_id):
+        return self._call(self._rpc.get_contact_encryption_info, self._acc, contact_id) or ""
+
+    @Slot(str, result="QVariantList")
+    def memberCandidates(self, query):
+        """Contacts that can be added to the current group (key-contacts not yet in it)."""
+        if not self._chat:
+            return []
+        try:
+            members = set(self._rpc.get_chat_contacts(self._acc, self._chat))
+            contacts = self._rpc.get_contacts(self._acc, 0, query.strip() or None)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return []
+        return [self._contact_item(c) for c in contacts if c.get("id") not in members and c.get("id") != SELF_ID]
+
+    @Slot(int)
+    def addMember(self, contact_id):
+        self._call(self._rpc.add_contact_to_chat, self._acc, self._chat, contact_id)
+        self._load_chat_info()
+
+    @Slot(int)
+    def removeMember(self, contact_id):
+        self._call(self._rpc.remove_contact_from_chat, self._acc, self._chat, contact_id)
+        self._load_chat_info()
+
+    @Slot(str)
+    def setChatImage(self, url):
+        """Set (file URL) or remove (empty string) the current group's/channel's picture."""
+        path = QUrl(url).toLocalFile() if url else None
+        self._call(self._rpc.set_chat_profile_image, self._acc, self._chat, path or None)
+        self._load_chat_info()
+        self._load_chats()
+
+    @Slot(str, str)
+    def updateChat(self, name, description):
+        """Rename the current group/channel and/or change its topic (only what changed is sent)."""
+        name = name.strip()
+        if name and name != self._chat_info.get("name"):
+            self._call(self._rpc.set_chat_name, self._acc, self._chat, name)
+        if description.strip() != (self._chat_info.get("description") or "").strip():
+            self._call(self._rpc.set_chat_description, self._acc, self._chat, description.strip())
+        self._load_chat_info()
+        self._load_chats()
+
+    def _invite_data(self, chat):
+        link = self._rpc.get_chat_securejoin_qr_code(self._acc, chat)
+        svg = self._rpc.create_qr_svg(link)
+        return {"link": link, "qrImage": "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()}
+
+    def _show_invite(self, chat, title, text):
+        try:
+            data = self._invite_data(chat)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return
+        self.inviteRequested.emit({"title": title, "text": text, **data})
+
+    @Slot(result="QVariantMap")
+    def myInvite(self):
+        """Your invite link and QR code image (for the QR dialog's "Show" tab)."""
+        try:
+            return self._invite_data(None)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return {}
+
+    # ---------------------------------------------------------------- scanned / pasted codes
+
+    def _contact_name(self, contact_id):
+        try:
+            return self._rpc.get_contact(self._acc, contact_id).get("displayName", "")
+        except Exception:
+            return ""
+
+    @Slot(str, result="QVariantMap")
+    def checkQr(self, text):
+        """Describe a scanned or pasted code: what it is and what applyQr() would do."""
+        text = text.strip()
+        if not text:
+            return {}
+        try:
+            qr = self._rpc.check_qr(self._acc, text)
+        except Exception as e:
+            return {"kind": "error", "title": "Unknown code", "text": error_text(e), "action": ""}
+        kind = qr.get("kind")
+        name = self._contact_name(qr["contact_id"]) if "contact_id" in qr else ""
+        info = {"kind": kind, "title": "", "text": "", "action": "", "data": text}
+        if kind == "askVerifyContact":
+            info.update(title=f"Chat with {name}?", text="Start an end-to-end encrypted chat.", action="Start chat")
+        elif kind == "askVerifyGroup":
+            info.update(
+                title=f"Join “{qr.get('grpname', '')}”?",
+                text=f"Invited by {name}.",
+                action="Join group",
+            )
+        elif kind == "askJoinBroadcast":
+            info.update(title=f"Join channel “{qr.get('name', '')}”?", text=f"By {name}.", action="Join channel")
+        elif kind in ("fprOk", "addr"):
+            info.update(title=f"Chat with {name}?", action="Start chat")
+        elif kind in ("account", "login"):
+            where = qr.get("domain") or qr.get("address", "")
+            info.update(
+                title="Add relay?",
+                text=f"Use {where} as an additional relay for this profile.",
+                action="Add relay",
+            )
+        elif kind == "backup2":
+            info.update(
+                title="Set up a second device?",
+                text="Copy the profile from the other device into a new profile here. "
+                "Both devices need to be on the same network.",
+                action="Add as new profile",
+            )
+        elif kind == "backupTooNew":
+            info.update(title="Can't add this device", text="The other device uses a newer Delta Chat version.")
+        elif kind == "url":
+            info.update(title="Link", text=qr.get("url", ""), action="Open link")
+        elif kind == "text":
+            info.update(title="Text", text=qr.get("text", ""), action="Copy text")
+        elif kind == "proxy":
+            info.update(title="Use proxy?", text=qr.get("url", ""), action="Use proxy")
+        elif kind.startswith("withdraw"):
+            info.update(
+                title="Withdraw this invite code?",
+                text="It can no longer be used to contact you or join.",
+                action="Withdraw",
+            )
+        elif kind.startswith("revive"):
+            info.update(title="Re-activate this invite code?", text="It can be used again.", action="Activate")
+        elif kind == "webrtcInstance":
+            info.update(title="Video chat server", text=qr.get("domain", ""), action="Use server")
+        else:
+            info.update(title="Unsupported code", text=kind or "")
+        return info
+
+    @Slot(str, result=str)
+    def applyQr(self, text):
+        """Do what checkQr() announced. Returns an error message or ""."""
+        info = self.checkQr(text)
+        kind = info.get("kind")
+        acc = self._acc
+        text = text.strip()
+        try:
+            if kind in ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast"):
+                chat = self._rpc.secure_join(acc, text)
+            elif kind in ("fprOk", "addr"):
+                chat = self._rpc.create_chat_by_contact_id(acc, self._rpc.check_qr(acc, text)["contact_id"])
+            elif kind in ("account", "login"):
+                self._settings.addRelay(text)
+                self.notice.emit("Adding relay… see Settings → Relays")
+                return ""
+            elif kind == "backup2":
+                self._receive_backup(text)
+                return ""
+            elif kind == "text":
+                self.copyText(info.get("text", ""))
+                self.notice.emit("Text copied to clipboard")
+                return ""
+            elif kind == "proxy" or kind == "webrtcInstance" or kind.startswith(("withdraw", "revive")):
+                self._rpc.set_config_from_qr(acc, text)
+                self.notice.emit("Done")
+                return ""
+            else:
+                return info.get("text") or "This code can't be used here."
+        except Exception as e:
+            return error_text(e)
+        if self._archived:
+            self.setShowArchived(False)
+        self._load_chats()
+        self.selectChat(chat)
+        return ""
+
+    def _receive_backup(self, qr):
+        """Second device: create a new profile and fetch the other device's backup into it."""
+        acc = self._rpc.add_account()
+        self.notice.emit("Receiving profile from the other device…")
+
+        def run():
+            self._rpc.get_backup(acc, qr)
+            self._rpc.start_io(acc)
+
+        def done(_):
+            self.notice.emit("Second device set up")
+            self._select_account(acc)
+
+        def failed(e):
+            try:
+                self._rpc.remove_account(acc)
+            except Exception:
+                logging.exception("removing half-imported profile failed")
+            self._load_accounts()
+            self.notice.emit(error_text(e))
+
+        self._load_accounts()
+        self._async(run, done, failed)
+
+    @Slot()
+    def showGroupInvite(self):
+        """Invite QR code + link for the current group (opens the invite dialog)."""
+        name = self._chat_info.get("name", "")
+        self._show_invite(
+            self._chat,
+            f"Invite to {name}",
+            "Anyone who scans this code or opens the link joins the group.",
+        )
+
+    @Slot()
+    def showMyInvite(self):
+        """Your own invite QR code + link (opens the invite dialog)."""
+        self._show_invite(
+            None,
+            "Your invite link",
+            "Anyone who scans this code or opens the link can start an end-to-end encrypted chat with you.",
+        )
+
+    @Slot()
+    def acceptChat(self):
+        self._call(self._rpc.accept_chat, self._acc, self._chat)
+        self._load_chat_info()
+
+    @Slot()
+    def blockChat(self):
+        self._call(self._rpc.block_chat, self._acc, self._chat)
+        self.selectChat(0)
+
+    @Slot(int)
+    def deleteChat(self, chat_id):
+        self._call(self._rpc.delete_chat, self._acc, chat_id)
+        if chat_id == self._chat:
+            self.selectChat(0)
+
+    @Slot()
+    def leaveGroup(self):
+        self._call(self._rpc.leave_group, self._acc, self._chat)
+
+    @Slot(int, bool)
+    def setMuted(self, chat_id, muted):
+        self._call(self._rpc.set_chat_mute_duration, self._acc, chat_id, {"kind": "Forever" if muted else "NotMuted"})
+        self._mark("chatinfo", "chats")
+
+    @Slot(int, str)
+    def setVisibility(self, chat_id, visibility):
+        self._call(self._rpc.set_chat_visibility, self._acc, chat_id, visibility)
+        self._mark("chatinfo", "chats")
+
+    @Slot(result=str)
+    def encryptionInfo(self):
+        return self._call(self._rpc.get_chat_encryption_info, self._acc, self._chat) or ""
+
+    # ---------------------------------------------------------------- profile & accounts
+
+    @Slot(str)
+    def setDisplayName(self, name):
+        self._call(self._rpc.set_config, self._acc, "displayname", name.strip() or None)
+        self._load_self()
+        self._load_accounts()
+
+    @Slot(str)
+    def setAvatar(self, url):
+        path = QUrl(url).toLocalFile() if url else None
+        self._call(self._rpc.set_config, self._acc, "selfavatar", path or None)
+        self._load_self()
+        self._load_accounts()
+
+    @Slot()
+    def addAccount(self):
+        acc = self._call(self._rpc.add_account)
+        if acc:
+            self._select_account(acc)
+
+    @Slot(result=bool)
+    def canCancelLogin(self):
+        return len(self._accounts.items()) > 1
+
+    @Slot()
+    def cancelLogin(self):
+        if self._login["busy"]:
+            self._call(self._rpc.stop_ongoing_process, self._acc)
+            return
+        others = [it["accountId"] for it in self._accounts.items() if it["accountId"] != self._acc]
+        if others:
+            self._call(self._rpc.remove_account, self._acc)
+            self._select_account(others[0])
+
+    @Slot(int)
+    def removeAccount(self, acc):
+        self._call(self._rpc.remove_account, acc)
+        ids = self._rpc.get_all_account_ids()
+        if not ids:
+            ids = [self._rpc.add_account()]
+        if acc == self._acc or self._acc not in ids:
+            self._select_account(ids[0])
+        else:
+            self._load_accounts()
+
+    def _configure(self, status, job):
+        acc = self._acc
+        self._set_login(busy=True, progress=0, status=status, error="")
+
+        def run():
+            job(acc)
+            self._rpc.start_io(acc)
+
+        def done(_):
+            self._set_login(busy=False)
+            if acc == self._acc:
+                self._load_self()
+                self._load_connectivity()
+                self._load_accounts()
+                self._load_chats()
+
+        def failed(e):
+            self._set_login(busy=False, error=error_text(e))
+
+        self._async(run, done, failed)
+
+    @Slot(str, str)
+    def createProfile(self, name, relay):
+        """New chatmail profile, on the fastest relay or on `relay` (domain or DCACCOUNT: link)."""
+        if name.strip():
+            self._call(self._rpc.set_config, self._acc, "displayname", name.strip())
+        relay = relay.strip()
+        link = None
+        if relay:
+            if relay.lower().startswith(("dcaccount:", "dclogin:")):
+                link = relay
+            else:
+                domain = relay.split("://", 1)[-1].strip("/").split("/")[0]
+                link = f"DCACCOUNT:https://{domain}/new"
+        self._configure("Creating profile…", lambda acc: self._rpc.init_transports(acc, link))
+
+    @Slot(str, str)
+    def loginWithEmail(self, addr, password):
+        self.loginWithParams({"addr": addr, "password": password})
+
+    @Slot("QVariantMap")
+    def loginWithParams(self, params):
+        """Log in to an email account; `params` is an EnteredLoginParam (addr, password, servers…)."""
+        params = clean_login_params(params)
+        self._configure("Logging in…", lambda acc: self._rpc.add_or_update_transport(acc, params))
+
+    @Slot(str, result="QVariantMap")
+    def checkLoginLink(self, link):
+        """What a link/QR code does on the login page: {kind, ok, text}."""
+        link = link.strip()
+        if not link:
+            return {}
+        try:
+            kind = self._rpc.check_qr(self._acc, link).get("kind")
+        except Exception as e:
+            return {"kind": "error", "ok": False, "text": error_text(e)}
+        texts = {
+            "account": "Creates a new profile on this relay.",
+            "login": "Logs in to this email account.",
+            "askVerifyContact": "Creates a new profile and starts a chat with the person who invited you.",
+            "askVerifyGroup": "Creates a new profile and joins the group.",
+            "askJoinBroadcast": "Creates a new profile and joins the channel.",
+            "backup2": "Copies your profile from the other device (second device).",
+            "backupTooNew": "The other device uses a newer Delta Chat version.",
+        }
+        ok = kind in texts and kind != "backupTooNew"
+        return {"kind": kind, "ok": ok, "text": texts.get(kind, "This code can't be used to set up a profile.")}
+
+    @Slot(str, str)
+    def loginWithLink(self, link, name):
+        """Set up the profile from a DCACCOUNT/DCLOGIN link, an invite link or a second-device code."""
+        link = link.strip()
+        kind = self.checkLoginLink(link).get("kind")
+        if kind == "backup2":
+            self._configure(
+                "Copying profile from the other device…", lambda acc: self._rpc.get_backup(acc, link)
+            )
+            return
+        if name.strip():
+            self._call(self._rpc.set_config, self._acc, "displayname", name.strip())
+
+        def job(acc):
+            self._rpc.init_transports(acc, link)
+            if kind in ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast"):
+                self._rpc.start_io(acc)
+                self._rpc.secure_join(acc, link)
+
+        self._configure("Setting up profile…", job)
+
+    @Slot(str)
+    def importBackup(self, url):
+        """Restore a profile from a backup file (.tar exported by Delta Chat)."""
+        path = QUrl(url).toLocalFile() if "://" in url else url
+        if not path:
+            return
+        self._configure(f"Importing {os.path.basename(path)}…", lambda acc: self._rpc.import_backup(acc, path, None))

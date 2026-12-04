@@ -1,0 +1,604 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Optional parts are created through Loaders, so a plain text message stays cheap to
+// instantiate while scrolling.
+Item {
+    id: root
+
+    required property int index
+    required property int msgId
+    required property bool isInfo
+    required property string text
+    required property string plainText
+    required property bool emojiOnly
+    required property string senderName
+    required property string senderColor
+    required property string senderAvatar
+    required property bool outgoing
+    required property string time
+    required property string fullTime
+    required property string daySeparator
+    required property bool showHeader
+    required property string viewType
+    required property string file
+    required property string fileName
+    required property string fileSize
+    required property int imgWidth
+    required property int imgHeight
+    required property string quoteText
+    required property string quoteSender
+    required property string quoteColor
+    required property int quoteMsgId
+    required property string deliveryState
+    required property string error
+    required property var reactions
+    required property bool edited
+    required property bool forwarded
+    required property bool downloadAvailable
+    required property bool canEdit
+
+    property Item timeline
+
+    readonly property bool isImage: (viewType === "Image" || viewType === "Gif" || viewType === "Sticker") && file !== ""
+    readonly property bool isFile: !isImage && file !== ""
+    readonly property int contentX: 16 + Theme.avatarSize + 12
+    readonly property int metaWidth: 76
+
+    width: ListView.view ? ListView.view.width : 400
+    height: column.implicitHeight
+
+    Component.onCompleted: {
+        if (ListView.view && index === ListView.view.count - 1 && Backend.messages.hasMore)
+            Qt.callLater(Backend.loadOlder)
+    }
+
+    Column {
+        id: column
+        width: parent.width
+
+        Loader {
+            width: parent.width
+            active: root.daySeparator !== ""
+            visible: active
+            sourceComponent: daySeparatorComponent
+        }
+
+        Loader {
+            width: parent.width
+            active: root.isInfo
+            visible: active
+            sourceComponent: infoComponent
+        }
+
+        Loader {
+            width: parent.width
+            active: !root.isInfo
+            visible: active
+            sourceComponent: messageComponent
+        }
+    }
+
+    Component {
+        id: daySeparatorComponent
+
+        Item {
+            height: 44
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: dayLabel.implicitWidth + 24
+                height: dayLabel.implicitHeight + 8
+                radius: height / 2
+                // Lighter than the timeline in dark mode, darker in light mode.
+                color: Theme.dark ? Theme.window : Theme.alternateBase
+
+                Text {
+                    id: dayLabel
+                    anchors.centerIn: parent
+                    text: root.daySeparator
+                    color: Theme.text
+                    font.pointSize: Theme.fs(12)
+                    font.weight: Font.DemiBold
+                }
+            }
+        }
+    }
+
+    Component {
+        id: infoComponent
+
+        Item {
+            height: infoText.implicitHeight + 14
+
+            Text {
+                id: infoText
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - 80)
+                text: root.plainText
+                color: Theme.buttonText
+                font.pointSize: Theme.fs(12)
+                font.italic: true
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+            }
+        }
+    }
+
+    Component {
+        id: messageComponent
+
+        Item {
+            id: row
+
+            readonly property int topPad: root.showHeader ? 10 : 2
+            readonly property bool highlighted: root.timeline && root.timeline.highlightedMsgId === root.msgId
+            readonly property bool menuOpen: root.timeline && root.timeline.menuMsgId === root.msgId
+
+            height: content.implicitHeight + topPad + 4
+
+            Rectangle {
+                anchors.fill: parent
+                visible: row.highlighted || hover.hovered || row.menuOpen
+                color: row.highlighted ? Qt.alpha(Theme.highlight, 0.18) : Theme.messageHover
+            }
+
+            HoverHandler {
+                id: hover
+            }
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: root.timeline.openMessageMenu(root, null)
+            }
+
+            Loader {
+                x: 16
+                y: row.topPad
+                width: Theme.avatarSize
+                height: Theme.avatarSize
+                active: root.showHeader
+                sourceComponent: Avatar {
+                    url: root.senderAvatar
+                    name: root.senderName
+                    avatarColor: root.senderColor
+                }
+            }
+
+            ColumnLayout {
+                id: content
+                x: root.contentX
+                y: row.topPad
+                width: row.width - root.contentX - root.metaWidth
+                spacing: 4
+
+                Loader {
+                    Layout.fillWidth: true
+                    active: root.showHeader
+                    visible: active
+                    sourceComponent: Text {
+                        text: root.senderName
+                        color: root.senderColor
+                        font.pointSize: Theme.fs(14)
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Loader {
+                    active: root.forwarded
+                    visible: active
+                    sourceComponent: Text {
+                        text: qsTr("Forwarded")
+                        color: Theme.buttonText
+                        font.pointSize: Theme.fs(12)
+                        font.italic: true
+                    }
+                }
+
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 520
+                    active: root.quoteText !== "" || root.quoteSender !== ""
+                    visible: active
+                    sourceComponent: quoteComponent
+                }
+
+                Loader {
+                    id: media
+
+                    readonly property real maxW: Math.min(content.width, root.viewType === "Sticker" ? 160 : 400)
+                    readonly property real maxH: root.viewType === "Sticker" ? 160 : 320
+                    readonly property real w0: root.imgWidth > 0 ? root.imgWidth : 240
+                    readonly property real h0: root.imgHeight > 0 ? root.imgHeight : 180
+                    readonly property real fit: Math.min(1, maxW / w0, maxH / h0)
+
+                    Layout.preferredWidth: Math.round(w0 * fit)
+                    Layout.preferredHeight: Math.round(h0 * fit)
+                    active: root.isImage
+                    visible: active
+                    sourceComponent: root.viewType === "Gif" ? gifComponent : imageComponent
+                }
+
+                Loader {
+                    Layout.preferredWidth: Math.min(content.width, 340)
+                    active: root.isFile
+                    visible: active
+                    sourceComponent: fileComponent
+                }
+
+                Loader {
+                    active: root.downloadAvailable
+                    visible: active
+                    sourceComponent: NButton {
+                        primary: false
+                        text: qsTr("Download message")
+                        onClicked: Backend.downloadMessage(root.msgId)
+                    }
+                }
+
+                TextEdit {
+                    id: body
+                    visible: root.text !== ""
+                    Layout.fillWidth: true
+                    text: root.text + (root.edited ? ' <span style="color:' + Theme.buttonText + ';font-size:small;">(edited)</span>' : "")
+                    textFormat: TextEdit.RichText
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    color: Theme.text
+                    selectionColor: Theme.highlight
+                    selectedTextColor: Theme.highlightedText
+                    font.pointSize: Theme.fs(root.emojiOnly ? 40 : 14)
+                    onLinkActivated: link => Qt.openUrlExternally(link)
+
+                    HoverHandler {
+                        cursorShape: body.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+                    }
+                }
+
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    active: root.reactions.length > 0
+                    visible: active
+                    sourceComponent: reactionsComponent
+                }
+            }
+
+            // Timestamp and delivery state on the right, like nheko. The row is one text line
+            // high (the first line: sender name or message text) and both items are centered in it.
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 14
+                y: row.topPad
+                height: lineMetrics.height
+                spacing: 4
+
+                FontMetrics {
+                    id: lineMetrics
+                    font.pointSize: Theme.fs(14)
+                }
+
+                Text {
+                    id: timeLabel
+                    text: root.time
+                    color: Theme.buttonText
+                    font.pointSize: Theme.fs(12)
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                FontMetrics {
+                    id: timeMetrics
+                    font: timeLabel.font
+                }
+
+                Icon {
+                    // Sized to the time's line height, centered on the digits (the line box
+                    // also holds descender space, which digits don't use).
+                    readonly property real digitHeight: timeMetrics.tightBoundingRect("0").height
+                    width: Math.round(timeLabel.implicitHeight)
+                    height: width
+                    anchors.verticalCenter: timeLabel.verticalCenter
+                    anchors.verticalCenterOffset: Math.round(timeMetrics.ascent - digitHeight / 2 - timeLabel.implicitHeight / 2)
+                    opacity: root.deliveryState !== "" ? 1 : 0
+                    iconName: root.deliveryState === "read" ? "checkAll" : root.deliveryState === "delivered" ? "check" : root.deliveryState === "failed" ? "error" : root.deliveryState === "pending" ? "clock" : ""
+                    color: root.deliveryState === "failed" ? Theme.red : root.deliveryState === "read" ? Theme.highlight : Theme.buttonText
+                }
+
+                HoverHandler {
+                    id: metaHover
+                    cursorShape: Qt.PointingHandCursor
+                }
+
+                TapHandler {
+                    onTapped: root.timeline.openMessageInfo(root.msgId)
+                }
+
+                ToolTip.visible: metaHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: {
+                    switch (root.deliveryState) {
+                    case "failed":
+                        return root.fullTime + "\n" + qsTr("Failed to send: %1").arg(root.error)
+                    case "read":
+                        return root.fullTime + "\n" + qsTr("Read")
+                    case "delivered":
+                        return root.fullTime + "\n" + qsTr("Delivered")
+                    case "pending":
+                        return root.fullTime + "\n" + qsTr("Sending…")
+                    default:
+                        return root.fullTime
+                    }
+                }
+            }
+
+            Loader {
+                anchors.right: parent.right
+                anchors.rightMargin: root.metaWidth
+                y: Math.max(2, row.topPad - 6)
+                active: hover.hovered || row.menuOpen
+                sourceComponent: actionsComponent
+            }
+        }
+    }
+
+    Component {
+        id: quoteComponent
+
+        Rectangle {
+            implicitHeight: quoteColumn.implicitHeight + 10
+            color: Qt.tint(Theme.timeline, Qt.hsla(Qt.color(root.quoteColor).hslHue, 0.5, Qt.color(root.quoteColor).hslLightness, 0.1))
+            radius: 3
+
+            Rectangle {
+                width: 3
+                height: parent.height
+                color: root.quoteColor
+            }
+
+            Column {
+                id: quoteColumn
+                x: 12
+                y: 5
+                width: parent.width - 20
+                spacing: 2
+
+                Text {
+                    width: parent.width
+                    visible: root.quoteSender !== ""
+                    text: root.quoteSender
+                    color: root.quoteColor
+                    font.pointSize: Theme.fs(12)
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    text: root.quoteText
+                    color: Theme.buttonText
+                    font.pointSize: Theme.fs(13)
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                }
+            }
+
+            HoverHandler {
+                cursorShape: root.quoteMsgId ? Qt.PointingHandCursor : Qt.ArrowCursor
+            }
+
+            TapHandler {
+                onTapped: if (root.quoteMsgId) root.timeline.scrollToMessage(root.quoteMsgId)
+            }
+        }
+    }
+
+    Component {
+        id: imageComponent
+
+        Image {
+            source: root.file
+            asynchronous: true
+            fillMode: Image.PreserveAspectFit
+            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+
+            HoverHandler {
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                onTapped: root.timeline.openImage(root.file)
+            }
+        }
+    }
+
+    Component {
+        id: gifComponent
+
+        AnimatedImage {
+            source: root.file
+            asynchronous: true
+            fillMode: Image.PreserveAspectFit
+
+            HoverHandler {
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                onTapped: root.timeline.openImage(root.file)
+            }
+        }
+    }
+
+    Component {
+        id: fileComponent
+
+        Rectangle {
+            implicitHeight: 56
+            radius: 4
+            color: fileHover.hovered ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 10
+
+                Rectangle {
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    radius: 20
+                    color: Theme.highlight
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        color: "white"
+                        iconName: {
+                            switch (root.viewType) {
+                            case "Audio":
+                            case "Voice":
+                                return "audio"
+                            case "Video":
+                                return "video"
+                            case "Webxdc":
+                                return "apps"
+                            case "Vcard":
+                                return "person"
+                            default:
+                                return "file"
+                            }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.fileName
+                        color: Theme.text
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
+                    }
+
+                    Text {
+                        text: root.fileSize
+                        color: Theme.buttonText
+                        font.pointSize: Theme.fs(12)
+                    }
+                }
+            }
+
+            HoverHandler {
+                id: fileHover
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                onTapped: Qt.openUrlExternally(root.file)
+            }
+        }
+    }
+
+    Component {
+        id: reactionsComponent
+
+        Flow {
+            spacing: 4
+
+            Repeater {
+                model: root.reactions
+
+                delegate: Rectangle {
+                    id: reaction
+
+                    required property var modelData
+
+                    width: reactionRow.implicitWidth + 14
+                    height: 26
+                    radius: 13
+                    color: modelData.mine ? Qt.alpha(Theme.highlight, 0.25) : Theme.reactionBackground
+                    border.width: 1
+                    border.color: modelData.mine ? Theme.highlight : reactionHover.hovered ? Theme.buttonText : "transparent"
+
+                    Row {
+                        id: reactionRow
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Text {
+                            text: reaction.modelData.emoji
+                            font.pointSize: Theme.fs(14)
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: reaction.modelData.count
+                            color: Theme.text
+                            font.pointSize: Theme.fs(12)
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    HoverHandler {
+                        id: reactionHover
+                        cursorShape: Qt.PointingHandCursor
+                    }
+
+                    TapHandler {
+                        onTapped: Backend.react(root.msgId, reaction.modelData.emoji)
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: actionsComponent
+
+        Rectangle {
+            width: actions.implicitWidth + 8
+            height: 32
+            radius: 4
+            color: Theme.window
+            border.color: Theme.separator
+
+            Row {
+                id: actions
+                anchors.centerIn: parent
+
+                IconButton {
+                    id: reactButton
+                    iconName: "emoji"
+                    iconSize: 18
+                    tip: qsTr("React")
+                    onClicked: root.timeline.openReactionPicker(root.msgId, reactButton)
+                }
+
+                IconButton {
+                    iconName: "reply"
+                    iconSize: 18
+                    tip: qsTr("Reply")
+                    onClicked: root.timeline.replyTo(root.msgId)
+                }
+
+                IconButton {
+                    id: moreButton
+                    iconName: "more"
+                    iconSize: 18
+                    tip: qsTr("Options")
+                    onClicked: root.timeline.openMessageMenu(root, moreButton)
+                }
+            }
+        }
+    }
+}

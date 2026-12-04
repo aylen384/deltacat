@@ -1,0 +1,38 @@
+module DeltaCat
+singleton Theme 1.0 Theme.qml
+singleton Emojis 1.0 Emojis.qml
+Avatar 1.0 Avatar.qml
+Icon 1.0 Icon.qml
+IconButton 1.0 IconButton.qml
+NButton 1.0 NButton.qml
+NTextField 1.0 NTextField.qml
+NMenu 1.0 NMenu.qml
+NMenuItem 1.0 NMenuItem.qml
+Badge 1.0 Badge.qml
+CommunitiesBar 1.0 CommunitiesBar.qml
+RoomList 1.0 RoomList.qml
+RoomDelegate 1.0 RoomDelegate.qml
+Timeline 1.0 Timeline.qml
+TopBar 1.0 TopBar.qml
+MessageDelegate 1.0 MessageDelegate.qml
+Composer 1.0 Composer.qml
+LoginPage 1.0 LoginPage.qml
+EmojiPicker 1.0 EmojiPicker.qml
+ImageViewer 1.0 ImageViewer.qml
+InputDialog 1.0 InputDialog.qml
+TextDialog 1.0 TextDialog.qml
+ConfirmDialog 1.0 ConfirmDialog.qml
+Snackbar 1.0 Snackbar.qml
+WheelScroll 1.0 WheelScroll.qml
+QuickSwitcher 1.0 QuickSwitcher.qml
+MessageInfoDialog 1.0 MessageInfoDialog.qml
+GroupDialog 1.0 GroupDialog.qml
+UserDialog 1.0 UserDialog.qml
+ContactRow 1.0 ContactRow.qml
+NFileDialog 1.0 NFileDialog.qml
+SettingsDialog 1.0 SettingsDialog.qml
+InviteDialog 1.0 InviteDialog.qml
+QrDialog 1.0 QrDialog.qml
+NCombo 1.0 NCombo.qml
+EmailLoginForm 1.0 EmailLoginForm.qml
+PasswordField 1.0 PasswordField.qml
