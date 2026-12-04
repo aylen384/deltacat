@@ -91,7 +91,7 @@ class SyncListModel(QAbstractListModel):
 
 
 class AccountsModel(SyncListModel):
-    ROLES = ["key", "accountId", "name", "addr", "status", "avatar", "color", "unread", "configured"]
+    ROLES = ["key", "accountId", "name", "addr", "tag", "avatar", "color", "unread", "configured"]
 
 
 class ChatsModel(SyncListModel):

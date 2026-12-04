@@ -55,17 +55,17 @@ Popup {
         // White background so the code can be scanned in the dark theme too.
         Rectangle {
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 260
-            Layout.preferredHeight: 260
+            // The image picks a size near the requested one so its modules are whole pixels.
+            Layout.preferredWidth: qrImage.implicitWidth + 28
+            Layout.preferredHeight: qrImage.implicitHeight + 28
             color: "white"
             radius: 6
 
             Image {
-                anchors.fill: parent
-                anchors.margins: 14
+                id: qrImage
+                anchors.centerIn: parent
                 source: dialog.info.qrImage || ""
-                sourceSize: Qt.size(464, 464)
-                fillMode: Image.PreserveAspectFit
+                sourceSize: Qt.size(232, 232)
                 smooth: false
             }
         }

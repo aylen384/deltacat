@@ -8,6 +8,7 @@ Rectangle {
 
     signal addAccountRequested
     signal settingsRequested
+    signal profileRequested
 
     implicitWidth: 52
     color: Theme.sidebar
@@ -39,7 +40,7 @@ Rectangle {
 
                 required property int accountId
                 required property string name
-                required property string status
+                required property string tag
                 required property string avatar
                 required property string color
                 required property int unread
@@ -81,12 +82,14 @@ Rectangle {
                     cursorShape: Qt.PointingHandCursor
                 }
 
+                // The current profile opens its settings; others are switched to.
                 TapHandler {
-                    onTapped: Backend.selectAccount(del.accountId)
+                    onTapped: del.selected ? root.profileRequested() : Backend.selectAccount(del.accountId)
                 }
 
                 ToolTip.visible: hover.hovered
-                ToolTip.text: del.status ? del.name + " (" + del.status + ")" : del.name
+                // The profile label ("Work", "Family") is only shown to you.
+                ToolTip.text: del.tag ? del.name + " (" + del.tag + ")" : del.name
                 ToolTip.delay: 500
             }
         }

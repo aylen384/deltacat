@@ -14,6 +14,7 @@ Rectangle {
     signal searchRequested
     signal qrRequested
     signal settingsRequested
+    signal profileRequested
     signal allMediaRequested
 
     color: Theme.window
@@ -22,11 +23,30 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Own profile, like nheko's user info panel.
+        // Own profile, like nheko's user info panel. Clicking it opens the profile settings.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
-            color: Theme.window
+            color: profileHover.hovered ? Theme.hover : Theme.window
+
+            Item {
+                anchors.fill: parent
+                // Leave the menu button out.
+                anchors.rightMargin: Theme.paddingMedium + profileButton.width + Theme.paddingSmall
+
+                HoverHandler {
+                    id: profileHover
+                    cursorShape: Qt.PointingHandCursor
+                }
+
+                TapHandler {
+                    onTapped: root.profileRequested()
+                }
+
+                ToolTip.visible: profileHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: qsTr("Edit profile")
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -116,7 +136,7 @@ Rectangle {
                 }
                 MenuSeparator {}
                 NMenuItem {
-                    text: qsTr("Remove profile from this device")
+                    text: qsTr("Remove profile from device")
                     destructive: true
                     onTriggered: root.removeAccountRequested()
                 }

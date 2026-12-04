@@ -17,6 +17,7 @@ from .avatars import circle_image
 from .backend import Backend
 from .portal import PortalFileDialog
 from .qr import QrScanner
+from .qrimage import QrProvider
 from .tray import Tray
 from .webxdc import register_scheme as register_webxdc_scheme
 from .webxdc import set_color_scheme as set_webxdc_color_scheme
@@ -50,33 +51,6 @@ class AvatarProvider(QQuickImageProvider):
         if not out.isNull():
             _set_size(size, s, s)
         return out
-
-
-class BarProvider(QQuickImageProvider):
-    """image://bar/<percent>/<rrggbb fill>/<rrggbb track> - rounded progress bar (quota)."""
-
-    def __init__(self):
-        super().__init__(QQuickImageProvider.ImageType.Image)
-
-    def requestImage(self, id_, size, requested):
-        percent, fill, track = (unquote(id_).split("/") + ["", "", ""])[:3]
-        w = requested.width() if requested.width() > 0 else 260
-        h = requested.height() if requested.height() > 0 else 8
-        img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
-        img.fill(Qt.GlobalColor.transparent)
-        p = QPainter(img)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#" + track))
-        p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
-        part = w * max(0, min(100, int(percent or 0))) / 100
-        if part > 0:
-            p.setBrush(QColor("#" + fill))
-            # At least a full circle, so small values stay visible and round.
-            p.drawRoundedRect(QRectF(0, 0, max(part, h), h), h / 2, h / 2)
-        p.end()
-        _set_size(size, w, h)
-        return img
 
 
 class IconProvider(QQuickImageProvider):
@@ -169,7 +143,7 @@ def main():
     engine = QQmlApplicationEngine()
     engine.addImageProvider("avatar", AvatarProvider())
     engine.addImageProvider("icon", IconProvider())
-    engine.addImageProvider("bar", BarProvider())
+    engine.addImageProvider("qr", QrProvider())
     engine.addImportPath(os.path.join(HERE, "qml"))
     engine.rootContext().setContextProperty("Backend", backend)
     backend.webxdc.set_engine(engine)

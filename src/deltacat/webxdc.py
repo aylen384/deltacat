@@ -15,6 +15,7 @@ import mimetypes
 import os
 import shutil
 import tempfile
+import weakref
 import zipfile
 
 from PySide6.QtCore import Property, QBuffer, QByteArray, QFile, QIODevice, QObject, QUrl, Signal, Slot, qVersion
@@ -374,14 +375,16 @@ class Webxdc(QObject):
         self._backend.requestForward(inst.msg_id)
 
     def set_engine(self, engine):
-        """The QML engine; needed to create the apps' profile the Qt >= 6.9 way."""
-        self._engine = engine
+        """The QML engine; needed to create the apps' profile the Qt >= 6.9 way. Only a
+        weak reference: main.py destroys the engine (the QML scene) before the backend."""
+        self._engine = weakref.ref(engine) if engine is not None else None
 
     def _create_profile(self, storage_name):
         """From Qt 6.9 on, profiles are made with WebEngineProfilePrototype (constructing
         one directly is deprecated and warns); older versions only have the constructor."""
-        if self._engine is not None and tuple(int(p) for p in qVersion().split(".")[:2]) >= (6, 9):
-            component = QQmlComponent(self._engine)
+        engine = self._engine() if self._engine is not None else None
+        if engine is not None and tuple(int(p) for p in qVersion().split(".")[:2]) >= (6, 9):
+            component = QQmlComponent(engine)
             component.setData(
                 (
                     "import QtQml\nimport QtWebEngine\n"
@@ -400,7 +403,8 @@ class Webxdc(QObject):
             owner = component.create()
             profile = owner.property("profile") if owner is not None else None
             if profile is not None:
-                owner.setParent(self)
+                # Goes away with the QML scene that uses it.
+                owner.setParent(engine)
                 self._profile_owners.append(owner)
                 return profile
             logging.warning("webxdc: WebEngineProfilePrototype failed: %s", component.errorString())

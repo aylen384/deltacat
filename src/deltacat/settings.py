@@ -11,13 +11,39 @@ import os
 import re
 import threading
 
-from PySide6.QtCore import Property, QObject, QSettings, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QBuffer, QIODevice, QObject, QRectF, QSettings, Qt, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QImage, QPainter
 
+from .qrimage import qr_image_url
 from .util import error_text, human_size
 
 DOT_COLORS = {"red": "#f33b2d", "green": "#34c759", "yellow": "#fdc625", "grey": "#808080"}
 # Webxdc app store, as in the Android app (Prefs.DEFAULT_WEBXDC_STORE_URL).
 DEFAULT_WEBXDC_STORE_URL = "https://webxdc.org/apps/"
+
+
+def bar_image(percent, fill, track, width=260, height=8, scale=2):
+    """Rounded progress bar (quota) as an inline PNG for rich text. Inline, because Qt's
+    rich text loads images from an image provider in a way that warns ("QQuickPixmap:
+    connectFinished() called when not loading"). Drawn at `scale` for HiDPI screens."""
+    w, h = width * scale, height * scale
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(track))
+    p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
+    part = w * max(0, min(100, percent)) / 100
+    if part > 0:
+        p.setBrush(QColor(fill))
+        # At least a full circle, so small values stay visible and round.
+        p.drawRoundedRect(QRectF(0, 0, max(part, h), h), h / 2, h / 2)
+    p.end()
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(bytes(buf.data())).decode()
 
 
 def qt_connectivity_html(src, text_color, track_color):
@@ -39,11 +65,10 @@ def qt_connectivity_html(src, text_color, track_color):
     body = re.sub(r'<span class="([^"]*\bdot\b[^"]*)"></span>', dot, body)
 
     def bar(m):
-        # Drawn by the "bar" image provider (main.py): a rounded track with a filled part.
-        color = DOT_COLORS.get(m.group(1), "#808080").lstrip("#")
+        color = DOT_COLORS.get(m.group(1), "#808080")
         percent = max(0, min(100, int(m.group(2))))
         return (
-            f'<br/><img src="image://bar/{percent}/{color}/{track_color.lstrip("#")}" width="260" height="8"/>'
+            f'<br/><img src="{bar_image(percent, color, track_color)}" width="260" height="8"/>'
             f'&nbsp;&nbsp;<span style="color:{text_color}">{html.escape(m.group(3))}</span>'
         )
 
@@ -125,6 +150,7 @@ class Settings(QObject):
             self._values = {
                 "displayName": get("displayname") or "",
                 "status": get("selfstatus") or "",
+                "privateTag": get("private_tag") or "",
                 "avatar": get("selfavatar") or "",
                 "readReceipts": get("mdns_enabled") != "0",
                 "mediaQuality": int(get("media_quality") or 0),
@@ -262,11 +288,13 @@ class Settings(QObject):
     def setBccSelf(self, on):
         self._set_config("bcc_self", "1" if on else "0")
 
-    @Slot(str, str)
-    def saveProfile(self, name, status):
+    @Slot(str, str, str)
+    def saveProfile(self, name, status, tag):
         try:
             self._rpc.set_config(self._acc, "displayname", name.strip() or None)
-            self._rpc.set_config(self._acc, "selfstatus", status.strip() or None)
+            # The bio may have several lines; only trailing whitespace is dropped.
+            self._rpc.set_config(self._acc, "selfstatus", status.rstrip() or None)
+            self._rpc.set_config(self._acc, "private_tag", tag.strip() or None)
         except Exception as e:
             self._backend.notice.emit(error_text(e))
         self.reload()
@@ -422,7 +450,7 @@ class Settings(QObject):
         def fetch_qr():
             qr = self._rpc.get_backup_qr(acc)
             svg = self._rpc.create_qr_svg(qr)
-            return qr, "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
+            return qr, qr_image_url(svg)
 
         def got_qr(res):
             qr, image = res

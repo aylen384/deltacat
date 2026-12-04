@@ -135,6 +135,7 @@ ApplicationWindow {
             visible: Backend.accounts.count > 1 || !!Backend.selfInfo.configured
             onAddAccountRequested: Backend.addAccount()
             onSettingsRequested: settingsDialog.show(0)
+            onProfileRequested: settingsDialog.show(0)
         }
 
         LoginPage {
@@ -178,6 +179,7 @@ ApplicationWindow {
                 onSearchRequested: quickSwitcher.open()
                 onQrRequested: win.showQrDialog(0)
                 onSettingsRequested: settingsDialog.show(0)
+                onProfileRequested: settingsDialog.show(0)
                 onAllMediaRequested: timelineView.openMedia(0, "")
                 onRemoveAccountRequested: {
                     const acc = Backend.currentAccountId

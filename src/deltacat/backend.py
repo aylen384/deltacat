@@ -1,4 +1,3 @@
-import base64
 import logging
 import os
 import threading
@@ -12,6 +11,7 @@ from . import notifications
 from .avatars import avatar_file
 from .calls import Calls
 from .models import AccountsModel, ChatsModel, MessagesModel
+from .qrimage import qr_image_url
 from .settings import Settings
 from .webxdc import Webxdc, icon_file, view_type_for
 from .util import (
@@ -412,8 +412,8 @@ class Backend(QObject):
                     "accountId": acc,
                     "name": info.get("displayName") or addr or "New profile",
                     "addr": addr,
-                    # Profile description; core syncs it between your devices.
-                    "status": (self._rpc.get_config(acc, "selfstatus") or "").strip() if configured else "",
+                    # Profile label ("Work", "Family"): only for you, to tell profiles apart.
+                    "tag": (info.get("privateTag") or "").strip(),
                     "avatar": info.get("profileImage") or "",
                     "color": info.get("color") or LINK_COLOR,
                     "unread": unread,
@@ -1441,7 +1441,7 @@ class Backend(QObject):
     def _invite_data(self, chat):
         link = self._rpc.get_chat_securejoin_qr_code(self._acc, chat)
         svg = self._rpc.create_qr_svg(link)
-        return {"link": link, "qrImage": "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()}
+        return {"link": link, "qrImage": qr_image_url(svg)}
 
     def _show_invite(self, chat, title, text):
         try:

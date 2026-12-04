@@ -49,6 +49,7 @@ Popup {
     function loadProfileFields() {
         nameField.text = v.displayName || ""
         statusField.text = v.status || ""
+        tagField.text = v.privateTag || ""
     }
 
     Connections {
@@ -471,7 +472,7 @@ Popup {
                             }
 
                             Hint {
-                                text: qsTr("Your name, picture and description are sent along with your messages and synced to your other devices.")
+                                text: qsTr("Your name, picture and bio are synced to your other devices.")
                             }
                         }
                     }
@@ -482,17 +483,73 @@ Popup {
                         label: qsTr("Your name")
                     }
 
-                    NTextField {
-                        id: statusField
+                    // Bio (selfstatus), as in the Android app; may have several lines.
+                    Rectangle {
                         Layout.fillWidth: true
-                        label: qsTr("Description")
-                        placeholderText: qsTr("Tell others a bit about yourself")
+                        Layout.preferredHeight: Math.min(Math.max(72, statusField.implicitHeight + 24), 160)
+                        color: Theme.base
+                        radius: 2
+
+                        Text {
+                            x: 8
+                            y: 5
+                            text: qsTr("Bio")
+                            font.pointSize: Theme.fs(11)
+                            color: statusField.activeFocus ? Theme.highlight : Theme.buttonText
+                        }
+
+                        ScrollView {
+                            anchors.fill: parent
+                            anchors.topMargin: 20
+                            anchors.bottomMargin: 2
+
+                            TextArea {
+                                id: statusField
+                                placeholderText: qsTr("Tell others a bit about yourself")
+                                placeholderTextColor: Theme.buttonText
+                                color: Theme.text
+                                selectionColor: Theme.highlight
+                                selectedTextColor: Theme.highlightedText
+                                wrapMode: TextEdit.Wrap
+                                selectByMouse: true
+                                leftPadding: 8
+                                rightPadding: 8
+                                topPadding: 2
+                                background: null
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: statusField.activeFocus ? 2 : 1
+                            color: statusField.activeFocus ? Theme.highlight : Theme.separator
+                        }
+                    }
+
+                    // Same explanation as the Android app (pref_who_can_see_profile_explain).
+                    Hint {
+                        text: qsTr("Your profile image, name and bio will be sent together with your messages when communicating with other users.")
+                    }
+
+                    NTextField {
+                        id: tagField
+                        Layout.fillWidth: true
+                        Layout.topMargin: 8
+                        label: qsTr("Profile label")
+                        placeholderText: qsTr("e.g. Work, Family")
+                    }
+
+                    // Android: profile_tag_explain
+                    Hint {
+                        text: qsTr("Set a label that is visible only for you; helping you to differ between your profiles.")
                     }
 
                     RowLayout {
                         Layout.alignment: Qt.AlignRight
                         spacing: 8
-                        visible: nameField.text !== (dialog.v.displayName || "") || statusField.text !== (dialog.v.status || "")
+                        visible: nameField.text !== (dialog.v.displayName || "") || statusField.text !== (dialog.v.status || "") || tagField.text !== (dialog.v.privateTag || "")
 
                         NButton {
                             text: qsTr("Revert")
@@ -502,7 +559,7 @@ Popup {
 
                         NButton {
                             text: qsTr("Save")
-                            onClicked: dialog.s.saveProfile(nameField.text, statusField.text)
+                            onClicked: dialog.s.saveProfile(nameField.text, statusField.text, tagField.text)
                         }
                     }
 
@@ -872,17 +929,17 @@ Popup {
                     // QR code on white, so scanners can read it in the dark theme too.
                     Rectangle {
                         visible: !!dialog.sd.qrImage
-                        Layout.preferredWidth: 248
-                        Layout.preferredHeight: 248
+                        // The image picks a size near the requested one so its modules are whole pixels.
+                        Layout.preferredWidth: qrImage.implicitWidth + 24
+                        Layout.preferredHeight: qrImage.implicitHeight + 24
                         color: "white"
                         radius: 4
 
                         Image {
-                            anchors.fill: parent
-                            anchors.margins: 12
+                            id: qrImage
+                            anchors.centerIn: parent
                             source: dialog.sd.qrImage || ""
-                            sourceSize: Qt.size(448, 448)
-                            fillMode: Image.PreserveAspectFit
+                            sourceSize: Qt.size(224, 224)
                             smooth: false
                         }
                     }
@@ -905,7 +962,7 @@ Popup {
 
                         NButton {
                             visible: !!dialog.sd.qr
-                            text: qsTr("Copy code")
+                            text: qsTr("Copy link")
                             primary: false
                             onClicked: Backend.copyText(dialog.sd.qr)
                         }
