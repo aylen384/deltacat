@@ -6,8 +6,9 @@ import unicodedata
 from deltachat_rpc_client import Rpc
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtNetwork import QNetworkInformation
 
-from . import notifications
+from . import notifications, sounds
 from .avatars import avatar_file
 from .calls import Calls
 from .models import AccountsModel, ChatsModel, MessagesModel
@@ -177,6 +178,7 @@ class Backend(QObject):
         self._limit = PAGE_SIZE
         self._window_active = True
         self._connectivity = 0
+        self._offline = False
         self._closing = False
 
         self._settings = Settings(self)
@@ -209,7 +211,31 @@ class Backend(QObject):
             ids = [self._rpc.add_account()]
         selected = self._rpc.get_selected_account_id()
         self._rpc.start_io_for_all_accounts()
+        self._watch_network()
         self._select_account(selected if selected in ids else ids[0])
+
+    def _watch_network(self):
+        # Core doesn't notice network changes by itself; it relies on maybe_network().
+        if not QNetworkInformation.loadDefaultBackend():
+            logging.info("no network information backend, only checking on window focus")
+            return
+        info = QNetworkInformation.instance()
+        self._offline = info.reachability() == QNetworkInformation.Reachability.Disconnected
+        info.reachabilityChanged.connect(self._on_reachability_changed)
+
+    def _on_reachability_changed(self, reachability):
+        self._offline = reachability == QNetworkInformation.Reachability.Disconnected
+        self._maybe_network()
+        self._mark("connectivity")
+
+    def _maybe_network(self):
+        """Make core re-check its connections now (and retry sending) instead of on its next timeout."""
+        if self._closing or not self._rpc:
+            return
+        try:
+            self._rpc.maybe_network()
+        except Exception:
+            logging.exception("maybe_network failed")
 
     def shutdown(self):
         self._closing = True
@@ -365,10 +391,13 @@ class Backend(QObject):
             icon,
             urgency=notifications.URGENCY_CRITICAL,
             timeout_ms=0,  # stays until we close it
+            silent=True,
         )
 
     def _notify(self, acc, chat_id, msg_id):
-        if not msg_id or not self._settings.notificationsEnabled:
+        notify = self._settings.notificationsEnabled
+        sound = self._settings.messageSound
+        if not msg_id or not (notify or sound):
             return
         # Any DeltaCat window in front (the main window or an app window) and this chat
         # open: no notification.
@@ -381,6 +410,9 @@ class Backend(QObject):
                 return
             # Calls get their own notification (see notify_call), which is closed again.
             if self._rpc.get_message(acc, msg_id).get("viewType") == "Call":
+                return
+            if not notify:
+                sounds.play_message()
                 return
             info = self._rpc.get_message_notification_info(acc, msg_id)
         except Exception:
@@ -395,7 +427,10 @@ class Backend(QObject):
         except Exception:
             logging.exception("could not create notification icon")
             icon = ""
-        notifications.notify(title, body, icon)
+        if sound:
+            sounds.play_message()
+        # We play our own sounds (or none): keep the notification server quiet.
+        notifications.notify(title, body, icon, silent=True)
 
     # ---------------------------------------------------------------- loading
 
@@ -441,6 +476,9 @@ class Backend(QObject):
 
     def _load_connectivity(self):
         value = self._rpc.get_connectivity(self._acc) if self._self_info.get("configured") else 0
+        # Core only notices a lost connection after a timeout; show it right away.
+        if self._offline and value:
+            value = min(value, 1000)
         if value != self._connectivity:
             self._connectivity = value
             self.connectivityChanged.emit()
@@ -1007,6 +1045,8 @@ class Backend(QObject):
 
     @Slot(bool)
     def setWindowActive(self, active):
+        if active and not self._window_active:
+            self._maybe_network()
         self._window_active = active
         if active and self._chat:
             self._mark("messages")
@@ -1449,7 +1489,7 @@ class Backend(QObject):
         except Exception as e:
             self.notice.emit(error_text(e))
             return
-        self.inviteRequested.emit({"title": title, "text": text, **data})
+        self.inviteRequested.emit({"title": title, "text": text, "group": chat is not None, **data})
 
     @Slot(result="QVariantMap")
     def myInvite(self):
@@ -1592,7 +1632,7 @@ class Backend(QObject):
 
     @Slot()
     def showGroupInvite(self):
-        """Invite QR code + link for the current group (opens the invite dialog)."""
+        """Invite QR code + link for the current group (opens the QR dialog)."""
         name = self._chat_info.get("name", "")
         self._show_invite(
             self._chat,
@@ -1602,7 +1642,7 @@ class Backend(QObject):
 
     @Slot()
     def showMyInvite(self):
-        """Your own invite QR code + link (opens the invite dialog)."""
+        """Your own invite QR code + link (opens the QR dialog's "My QR code" tab)."""
         self._show_invite(
             None,
             "Your invite link",

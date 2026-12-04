@@ -34,12 +34,14 @@ def _proxy():
     return _bus
 
 
-def notify(title, body, icon="", urgency=URGENCY_NORMAL, timeout_ms=-1):
+def notify(title, body, icon="", urgency=URGENCY_NORMAL, timeout_ms=-1, silent=False):
     """Show a notification; returns its id (0 if it can't be closed later)."""
     bus = _proxy()
     if bus is not None:
         try:
             hints = {"urgency": GLib.Variant("y", urgency), "desktop-entry": GLib.Variant("s", "deltacat")}
+            if silent:
+                hints["suppress-sound"] = GLib.Variant("b", True)
             res = bus.call_sync(
                 "org.freedesktop.Notifications",
                 "/org/freedesktop/Notifications",
@@ -56,6 +58,8 @@ def notify(title, body, icon="", urgency=URGENCY_NORMAL, timeout_ms=-1):
             logging.warning("notification failed: %s", e.message)
     if shutil.which("notify-send"):
         cmd = ["notify-send", "-a", "DeltaCat", "-u", "critical" if urgency == URGENCY_CRITICAL else "normal", title, body]
+        if silent:
+            cmd[1:1] = ["-h", "boolean:suppress-sound:true"]
         if icon:
             cmd[1:1] = ["-i", icon]
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

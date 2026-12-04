@@ -38,6 +38,8 @@
   .hidden { display: none !important; }
   /* Mic / camera buttons with a small arrow (top right) that opens the device menu. */
   .withMenu { position: relative; }
+  /* Empty wrappers would still take a gap in #controls and push the buttons off center. */
+  .withMenu:has(> button.hidden) { display: none; }
   .caret { position: absolute; top: -4px; right: -4px; width: 22px; height: 22px;
     border-radius: 50%; border: 2px solid #202228; background: var(--panel2); color: #fff;
     display: flex; align-items: center; justify-content: center; cursor: pointer; box-sizing: border-box; }

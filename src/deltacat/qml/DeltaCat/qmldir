@@ -31,7 +31,6 @@ UserDialog 1.0 UserDialog.qml
 ContactRow 1.0 ContactRow.qml
 NFileDialog 1.0 NFileDialog.qml
 SettingsDialog 1.0 SettingsDialog.qml
-InviteDialog 1.0 InviteDialog.qml
 QrDialog 1.0 QrDialog.qml
 NCombo 1.0 NCombo.qml
 EmailLoginForm 1.0 EmailLoginForm.qml

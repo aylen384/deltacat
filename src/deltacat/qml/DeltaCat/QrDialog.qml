@@ -5,11 +5,15 @@ import QtMultimedia
 import DeltaCat.Native
 
 // Like the Android app's QR screen: show your own invite code, or scan / paste one.
+// Also shows group invites (without the tabs).
 Popup {
     id: dialog
 
     property int tab: 0
     property var invite: ({})
+    // Invite to show instead of loading your own on open (Backend.inviteRequested).
+    property var shownInvite: null
+    readonly property bool groupInvite: !!(invite && invite.group)
     property var result: null // checkQr() of a scanned/entered code
     property string error
     // Pick mode (login page): only scan/paste, then hand the text to pickCallback.
@@ -22,13 +26,29 @@ Popup {
 
     function show(t) {
         linkMode = false
+        shownInvite = null
+        if (groupInvite)
+            invite = ({})
         tab = t || 0
+        open()
+    }
+
+    // An invite from Backend.inviteRequested: yours (with the tabs) or a group's.
+    function showInvite(info) {
+        linkMode = false
+        pickOnly = false
+        shownInvite = info
+        invite = info
+        tab = 0
         open()
     }
 
     // Show what a link does and offer the action (like after scanning it).
     function openLink(text) {
         linkMode = true
+        shownInvite = null
+        if (groupInvite)
+            invite = ({})
         pickOnly = false
         tab = 1
         open()
@@ -67,8 +87,8 @@ Popup {
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(440, parent.width - 32)
-    // Tall for the camera view, compact for the confirmation step.
-    height: result !== null ? Math.min(implicitHeight, parent.height - 32) : Math.min(600, parent.height - 32)
+    // Tall for the camera view, compact for the confirmation step and group invites.
+    height: result !== null || groupInvite ? Math.min(implicitHeight, parent.height - 32) : Math.min(Math.max(600, implicitHeight), parent.height - 32)
     modal: true
     focus: true
     padding: 20
@@ -79,9 +99,12 @@ Popup {
         error = ""
         linkField.text = ""
         if (!pickOnly)
-            invite = Backend.myInvite()
+            invite = shownInvite || Backend.myInvite()
     }
-    onClosed: result = null
+    onClosed: {
+        result = null
+        shownInvite = null
+    }
 
     background: Rectangle {
         color: Theme.window
@@ -118,7 +141,7 @@ Popup {
         TabBar {
             id: tabs
             Layout.fillWidth: true
-            visible: dialog.result === null && !dialog.pickOnly
+            visible: dialog.result === null && !dialog.pickOnly && !dialog.groupInvite
             currentIndex: dialog.tab
             onCurrentIndexChanged: dialog.tab = currentIndex
             background: null
@@ -160,11 +183,13 @@ Popup {
         }
 
         Text {
-            visible: dialog.pickOnly
-            text: qsTr("Scan a code")
+            Layout.fillWidth: true
+            visible: dialog.result === null && (dialog.pickOnly || dialog.groupInvite)
+            text: dialog.pickOnly ? qsTr("Scan a code") : dialog.invite.title || ""
             color: Theme.text
             font.pointSize: Theme.fs(18)
             font.weight: Font.Bold
+            elide: Text.ElideRight
         }
 
         // ---------------------------------------------------------------- My QR code
@@ -176,7 +201,8 @@ Popup {
 
             Text {
                 Layout.fillWidth: true
-                text: qsTr("Anyone who scans this code can start an end-to-end encrypted chat with you.")
+                text: dialog.groupInvite ? dialog.invite.text || ""
+                    : qsTr("Anyone who scans this code or opens the link can start an end-to-end encrypted chat with you.")
                 color: Theme.buttonText
                 font.pointSize: Theme.fs(12)
                 wrapMode: Text.Wrap
@@ -196,6 +222,29 @@ Popup {
                     source: dialog.invite.qrImage || ""
                     sourceSize: Qt.size(232, 232)
                     smooth: false
+                }
+            }
+
+            // The link itself, selectable.
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: linkText.implicitHeight + 16
+                radius: 3
+                color: Theme.base
+
+                TextEdit {
+                    id: linkText
+                    x: 8
+                    y: 8
+                    width: parent.width - 16
+                    text: dialog.invite.link || ""
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.WrapAnywhere
+                    color: Theme.text
+                    selectionColor: Theme.highlight
+                    selectedTextColor: Theme.highlightedText
+                    font.pointSize: Theme.fs(12)
                 }
             }
 

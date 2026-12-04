@@ -13,6 +13,7 @@ import os
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+from . import sounds
 from .util import error_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,6 +154,8 @@ class Calls(QObject):
             video = bool(_ev(ev, "has_video"))
             name = self._ring(acc, chat_id, msg_id, video, _ev(ev, "place_call_info") or "")
             self._set(notification=self._backend.notify_call(acc, chat_id, name, video))
+            if self._backend._settings.incomingCallSound:
+                sounds.start_ring(sounds.INCOMING_CALL)
             return
         if not self._call or acc != self._call.get("acc") or msg_id != self._call.get("msgId"):
             return
@@ -222,15 +225,21 @@ class Calls(QObject):
 
             self._async(lambda: self._rpc.place_outgoing_call(acc, c["chatId"], sdp, c["video"]), placed)
         elif cmd == "accept":
-            self._close_notification()
+            self._stop_alerting()
             sdp = msg.get("sdp", "")
             self._async(lambda: self._rpc.accept_incoming_call(acc, c["msgId"], sdp))
         elif cmd == "prefs":
             self._save_prefs(msg.get("prefs") or {})
         elif cmd == "state":
-            self._set(state=msg.get("state", ""))
+            state = msg.get("state", "")
+            self._set(state=state)
+            if state == "ringing" and c.get("mode") == "outgoing":
+                if self._backend._settings.outgoingCallSound:
+                    sounds.start_ring(sounds.OUTGOING_CALL)
+            elif state != "incoming":
+                sounds.stop_ring()
         elif cmd == "end":
-            self._close_notification()
+            self._stop_alerting()
             if c.get("mode") == "outgoing" and not c.get("msgId"):
                 # Hung up before the offer was sent: end once place_outgoing_call returns.
                 self._set(hangUpPending=True)
@@ -238,9 +247,10 @@ class Calls(QObject):
             self._set(ended=True)
             QTimer.singleShot(1200, self.close)
 
-    def _close_notification(self):
+    def _stop_alerting(self):
         from . import notifications
 
+        sounds.stop_ring()
         if self._call.get("notification"):
             notifications.close(self._call["notification"])
             self._set(notification=0)
@@ -252,7 +262,7 @@ class Calls(QObject):
             self._async(lambda: self._rpc.end_call(acc, msg_id))
 
     def _finish(self, text):
-        self._close_notification()
+        self._stop_alerting()
         self._set(ended=True)
         self.runScript.emit(f"dc.remoteEnded({json.dumps(text)})")
         QTimer.singleShot(1500, self.close)
@@ -260,7 +270,7 @@ class Calls(QObject):
     @Slot()
     def close(self):
         """Close the call window (ends the call in core if it is still running)."""
-        self._close_notification()
+        self._stop_alerting()
         if self._call and not self._call.get("ended"):
             self._end_in_core()
         self._call = {}

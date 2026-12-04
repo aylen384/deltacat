@@ -691,6 +691,31 @@ Popup {
                         checked: !!dialog.v.notifications
                         onToggled: on => dialog.s.setNotificationsEnabled(on)
                     }
+
+                    SectionHeader {
+                        text: qsTr("Sounds")
+                    }
+
+                    SwitchRow {
+                        title: qsTr("Message sound")
+                        description: qsTr("Play a sound for new messages while the chat isn't open. Muted chats stay silent.")
+                        checked: !!dialog.v.messageSound
+                        onToggled: on => dialog.s.setSound("message", on)
+                    }
+
+                    SwitchRow {
+                        title: qsTr("Incoming call sound")
+                        description: qsTr("Ring while a call is coming in.")
+                        checked: !!dialog.v.incomingCallSound
+                        onToggled: on => dialog.s.setSound("incomingCall", on)
+                    }
+
+                    SwitchRow {
+                        title: qsTr("Outgoing call tone")
+                        description: qsTr("Play a ringing tone while waiting for the other person to answer.")
+                        checked: !!dialog.v.outgoingCallSound
+                        onToggled: on => dialog.s.setSound("outgoingCall", on)
+                    }
                 }
 
                 // 3 Appearance

@@ -158,6 +158,9 @@ class Settings(QObject):
                 "deleteDeviceAfter": int(get("delete_device_after") or 0),
                 "bccSelf": get("bcc_self") == "1",
                 "notifications": self.notificationsEnabled,
+                "messageSound": self.messageSound,
+                "incomingCallSound": self.incomingCallSound,
+                "outgoingCallSound": self.outgoingCallSound,
             }
         except Exception:
             logging.exception("loading settings failed")
@@ -305,6 +308,23 @@ class Settings(QObject):
         return self._qsettings.value("notifications/enabled", True, type=bool)
 
     notificationsEnabled = Property(bool, _get_notifications, notify=changed)
+
+    def _sound(self, key):
+        return self._qsettings.value(f"sounds/{key}", True, type=bool)
+
+    messageSound = Property(bool, lambda s: s._sound("message"), notify=changed)
+    incomingCallSound = Property(bool, lambda s: s._sound("incomingCall"), notify=changed)
+    outgoingCallSound = Property(bool, lambda s: s._sound("outgoingCall"), notify=changed)
+
+    @Slot(str, bool)
+    def setSound(self, key, on):
+        """key: "message", "incomingCall" or "outgoingCall"."""
+        self._qsettings.setValue(f"sounds/{key}", on)
+        if not on and key != "message":
+            from . import sounds
+
+            sounds.stop_ring()
+        self.reload()
 
     def _get_store_url(self):
         return self._qsettings.value("webxdc/storeUrl", "", type=str) or DEFAULT_WEBXDC_STORE_URL

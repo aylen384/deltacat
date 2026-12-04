@@ -4,7 +4,7 @@ import signal
 import sys
 from urllib.parse import unquote
 
-from PySide6.QtCore import QByteArray, QElapsedTimer, QEventLoop, QRectF, Qt, QTimer, qInstallMessageHandler
+from PySide6.QtCore import QByteArray, QElapsedTimer, QEventLoop, QLoggingCategory, QRectF, Qt, QTimer, qInstallMessageHandler
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickImageProvider
@@ -106,11 +106,23 @@ def main():
 
         register_webxdc_scheme()
         set_webxdc_color_scheme()
+        # Chromium logs harmless "errors", e.g. for every call the other side hangs up
+        # ("DataChannel error: User-Initiated Abort"). Set --log-level yourself to see them.
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        if "--log-level" not in flags:
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} --log-level=3".strip()
         QtWebEngineQuick.initialize()
     except ImportError:
         pass
 
     QQuickStyle.setStyle("Basic")
+    # QtMultimedia (sounds, QR camera) doesn't need FFmpeg's hardware video devices;
+    # probing them prints driver errors such as "Failed to open VDPAU backend". An empty
+    # list means none (unknown names would print a warning of their own).
+    for var in ("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "QT_FFMPEG_ENCODING_HW_DEVICE_TYPES"):
+        os.environ.setdefault(var, "")
+    # FFmpeg's version banner and file info for every sound (QT_LOGGING_RULES still wins).
+    QLoggingCategory.setFilterRules("qt.multimedia.ffmpeg*=false")
     # QApplication (not QGuiApplication) is needed for the system tray icon.
     app = QApplication([sys.argv[0], *qt_args])
     # Lower-case names: settings go to ~/.config/deltacat/deltacat.conf, like the

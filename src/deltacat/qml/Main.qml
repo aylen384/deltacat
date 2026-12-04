@@ -69,7 +69,8 @@ ApplicationWindow {
             snackbar.show(text)
         }
         function onInviteRequested(info) {
-            inviteDialog.show(info)
+            qrDialogLoader.active = true
+            qrDialogLoader.item.showInvite(info)
         }
         function onUrlRequested(url) {
             if (Backend.selfInfo.configured) {
@@ -171,11 +172,6 @@ ApplicationWindow {
                 SplitView.maximumWidth: 480
                 onStartChatRequested: inputDialog.ask(qsTr("Start new chat"), qsTr("Enter an email address or paste an invite link."), "alice@example.org", "", qsTr("Start chat"), text => Backend.startChat(text))
                 onCreateGroupRequested: inputDialog.ask(qsTr("Create new group"), qsTr("After creating the group, share its invite link (chat menu → Copy invite link) with the people you want to add."), qsTr("Group name"), "", qsTr("Create"), text => Backend.createGroup(text))
-                onEditNameRequested: inputDialog.ask(qsTr("Display name"), qsTr("This name is shown to the people you chat with."), qsTr("Your name"), Backend.selfInfo.displayName || "", qsTr("Save"), text => {
-                    Backend.setDisplayName(text)
-                    return ""
-                })
-                onChangeAvatarRequested: avatarDialog.open()
                 onSearchRequested: quickSwitcher.open()
                 onQrRequested: win.showQrDialog(0)
                 onSettingsRequested: settingsDialog.show(0)
@@ -196,13 +192,6 @@ ApplicationWindow {
                 onConfirmRequested: (title, text, action, callback) => confirmDialog.ask(title, text, action, callback)
             }
         }
-    }
-
-    NFileDialog {
-        id: avatarDialog
-        title: qsTr("Choose an avatar")
-        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif)")]
-        onAccepted: urls => Backend.setAvatar(urls[0])
     }
 
     InputDialog {
@@ -268,10 +257,6 @@ ApplicationWindow {
             win.raiseWindow()
             quickSwitcher.pick(qsTr("Forward to…"), chatId => Backend.forwardMessage(msgId, chatId))
         }
-    }
-
-    InviteDialog {
-        id: inviteDialog
     }
 
     // Loaded on first use: QtMultimedia (camera) is only initialized when needed.

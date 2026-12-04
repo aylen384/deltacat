@@ -7,8 +7,6 @@ Rectangle {
 
     signal startChatRequested
     signal createGroupRequested
-    signal editNameRequested
-    signal changeAvatarRequested
     signal removeAccountRequested
     signal deleteChatRequested(int chatId)
     signal searchRequested
@@ -112,19 +110,6 @@ Rectangle {
                 NMenuItem {
                     text: qsTr("Settings")
                     onTriggered: root.settingsRequested()
-                }
-                NMenuItem {
-                    text: qsTr("Edit display name")
-                    onTriggered: root.editNameRequested()
-                }
-                NMenuItem {
-                    text: qsTr("Change avatar")
-                    onTriggered: root.changeAvatarRequested()
-                }
-                NMenuItem {
-                    text: qsTr("Remove avatar")
-                    enabled: !!Backend.selfInfo.avatar
-                    onTriggered: Backend.setAvatar("")
                 }
                 NMenuItem {
                     text: qsTr("Show my invite code")
