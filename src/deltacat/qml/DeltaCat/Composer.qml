@@ -10,6 +10,8 @@ Rectangle {
     signal sent
     readonly property bool editing: !!Backend.reply.editId
     readonly property bool replying: !!Backend.reply.msgId
+    // A file waiting in the chat's draft (put there by an app's "send to chat").
+    readonly property bool hasDraftFile: !editing && !!Backend.draft.file
 
     implicitHeight: column.implicitHeight
     color: Theme.window
@@ -26,7 +28,7 @@ Rectangle {
     }
 
     function send() {
-        if (input.text.trim() === "")
+        if (input.text.trim() === "" && !hasDraftFile)
             return
         Backend.sendText(input.text)
         input.clear()
@@ -44,6 +46,16 @@ Rectangle {
         function onChatChanged() {
             input.clear()
             Qt.callLater(composer.focusInput)
+        }
+        function onDraftReplaced() {
+            if (composer.editing)
+                return
+            const text = Backend.draft.text || ""
+            if (text !== "" || !!Backend.draft.file) {
+                input.text = text
+                input.cursorPosition = text.length
+                Qt.callLater(composer.focusInput)
+            }
         }
     }
 
@@ -106,6 +118,80 @@ Rectangle {
             }
         }
 
+        // Draft attachment
+        Item {
+            width: parent.width
+            height: visible ? 60 : 0
+            visible: composer.hasDraftFile
+
+            Rectangle {
+                x: Theme.paddingLarge
+                y: 8
+                width: Math.min(parent.width - 2 * Theme.paddingLarge, 380)
+                height: 48
+                radius: 4
+                color: Theme.alternateBase
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 4
+                    spacing: 10
+
+                    Image {
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        visible: Backend.draft.viewType === "Image" || Backend.draft.viewType === "Gif"
+                        source: visible ? Backend.draft.fileUrl : ""
+                        sourceSize: Qt.size(72, 72)
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        visible: !(Backend.draft.viewType === "Image" || Backend.draft.viewType === "Gif")
+                        radius: 18
+                        color: Theme.highlight
+
+                        Icon {
+                            anchors.centerIn: parent
+                            width: 20
+                            height: 20
+                            color: "white"
+                            iconName: Backend.draft.viewType === "Webxdc" ? "apps" : "file"
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: Backend.draft.fileName || ""
+                            color: Theme.text
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideMiddle
+                        }
+
+                        Text {
+                            text: Backend.draft.fileSize || ""
+                            color: Theme.buttonText
+                            font.pointSize: Theme.fs(12)
+                        }
+                    }
+
+                    IconButton {
+                        iconName: "close"
+                        tip: qsTr("Remove attachment")
+                        onClicked: Backend.clearDraft()
+                    }
+                }
+            }
+        }
+
         RowLayout {
             width: parent.width
             // Matches the chat list footer when empty, grows with multi-line input.
@@ -123,6 +209,7 @@ Rectangle {
                 tip: qsTr("Send a file")
                 onClicked: fileDialog.open()
             }
+
 
             ScrollView {
                 id: scroll
@@ -165,6 +252,15 @@ Rectangle {
             }
 
             IconButton {
+                Layout.alignment: Qt.AlignBottom
+                Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
+                visible: Backend.webxdc.available
+                iconName: "apps"
+                tip: qsTr("Add an app from the app store")
+                onClicked: Backend.webxdc.openStore(Backend.currentChatId)
+            }
+
+            IconButton {
                 id: emojiButton
                 Layout.alignment: Qt.AlignBottom
                 Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
@@ -180,7 +276,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignBottom
                 Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
                 iconName: composer.editing ? "check" : "send"
-                iconColor: input.text.trim() !== "" ? Theme.highlight : Theme.buttonText
+                iconColor: input.text.trim() !== "" || composer.hasDraftFile ? Theme.highlight : Theme.buttonText
                 tip: composer.editing ? qsTr("Save") : qsTr("Send")
                 onClicked: composer.send()
             }

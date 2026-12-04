@@ -9,5 +9,4 @@ Terminal=false
 Categories=Network;Chat;InstantMessaging;
 Keywords=deltachat;chat;chatmail;email;encrypted;
 MimeType=x-scheme-handler/openpgp4fpr;x-scheme-handler/dcaccount;x-scheme-handler/dclogin;
-StartupWMClass=DeltaCat
 StartupNotify=true

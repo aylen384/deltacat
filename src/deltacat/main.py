@@ -18,6 +18,8 @@ from .backend import Backend
 from .portal import PortalFileDialog
 from .qr import QrScanner
 from .tray import Tray
+from .webxdc import register_scheme as register_webxdc_scheme
+from .webxdc import set_color_scheme as set_webxdc_color_scheme
 from .icons import ICON_OFFSETS, ICONS
 from .instance import InstanceServer, forward_to_running
 
@@ -124,9 +126,12 @@ def main():
     accounts_dir = args.accounts_dir
 
     try:
-        # Calls use QtWebEngine (WebRTC); it must be initialized before the app object.
+        # Calls and webxdc apps use QtWebEngine; it must be initialized before the app
+        # object, and the apps' URL scheme registered before that.
         from PySide6.QtWebEngineQuick import QtWebEngineQuick
 
+        register_webxdc_scheme()
+        set_webxdc_color_scheme()
         QtWebEngineQuick.initialize()
     except ImportError:
         pass
@@ -167,6 +172,7 @@ def main():
     engine.addImageProvider("bar", BarProvider())
     engine.addImportPath(os.path.join(HERE, "qml"))
     engine.rootContext().setContextProperty("Backend", backend)
+    backend.webxdc.set_engine(engine)
     backend.start()
     engine.load(os.path.join(HERE, "qml", "Main.qml"))
     if not engine.rootObjects():

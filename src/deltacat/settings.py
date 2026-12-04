@@ -16,6 +16,8 @@ from PySide6.QtCore import Property, QObject, QSettings, QUrl, Signal, Slot
 from .util import error_text, human_size
 
 DOT_COLORS = {"red": "#f33b2d", "green": "#34c759", "yellow": "#fdc625", "grey": "#808080"}
+# Webxdc app store, as in the Android app (Prefs.DEFAULT_WEBXDC_STORE_URL).
+DEFAULT_WEBXDC_STORE_URL = "https://webxdc.org/apps/"
 
 
 def qt_connectivity_html(src, text_color, track_color):
@@ -275,6 +277,24 @@ class Settings(QObject):
         return self._qsettings.value("notifications/enabled", True, type=bool)
 
     notificationsEnabled = Property(bool, _get_notifications, notify=changed)
+
+    def _get_store_url(self):
+        return self._qsettings.value("webxdc/storeUrl", "", type=str) or DEFAULT_WEBXDC_STORE_URL
+
+    # Where "Add an app" finds apps; the same default as the Android app.
+    webxdcStoreUrl = Property(str, _get_store_url, notify=changed)
+    defaultWebxdcStoreUrl = Property(str, lambda s: DEFAULT_WEBXDC_STORE_URL, constant=True)
+
+    @Slot(str)
+    def setWebxdcStoreUrl(self, url):
+        url = url.strip()
+        if url and "://" not in url:
+            url = "https://" + url
+        if not url or url == DEFAULT_WEBXDC_STORE_URL:
+            self._qsettings.remove("webxdc/storeUrl")
+        else:
+            self._qsettings.setValue("webxdc/storeUrl", url)
+        self.changed.emit()
 
     @Slot(bool)
     def setNotificationsEnabled(self, on):

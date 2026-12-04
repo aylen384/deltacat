@@ -11,6 +11,7 @@ Popup {
     property bool renaming: false
 
     signal textRequested(string title, string text)
+    signal mediaRequested(int chatId, string name)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -234,6 +235,59 @@ Popup {
                 onClicked: {
                     Backend.setContactBlocked(dialog.contactId, !dialog.info.isBlocked)
                     dialog.reload()
+                }
+            }
+        }
+
+        // Apps & media of the 1:1 chat
+        Item {
+            visible: !!dialog.info.dmChatId
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            implicitHeight: 48
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 4
+                color: mediaHover.hovered ? Theme.hover : "transparent"
+            }
+
+            HoverHandler {
+                id: mediaHover
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                onTapped: dialog.mediaRequested(dialog.info.dmChatId, dialog.info.name || "")
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 6
+                anchors.rightMargin: 4
+                spacing: Theme.paddingMedium
+
+                Rectangle {
+                    Layout.preferredWidth: 36
+                    Layout.preferredHeight: 36
+                    radius: 18
+                    color: Theme.alternateBase
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: 20
+                        height: 20
+                        iconName: "apps"
+                        color: Theme.text
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Apps & media")
+                    color: Theme.text
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
             }
         }

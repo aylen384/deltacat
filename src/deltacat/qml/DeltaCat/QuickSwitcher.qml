@@ -2,12 +2,16 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Ctrl+K room switcher, like nheko's.
+// Ctrl+K room switcher, like nheko's. Also picks the chat for an app's "send to chat".
 Popup {
     id: switcher
 
     property var results: []
     property int current: 0
+    // Pick mode: called with the chosen chat id instead of opening the chat.
+    property var pickCallback: null
+    property var cancelCallback: null
+    property string pickTitle
 
     onCurrentChanged: list.positionViewAtIndex(current, ListView.Contain)
 
@@ -27,10 +31,33 @@ Popup {
         list.positionViewAtBeginning()
     }
 
+    // Let the user choose a chat; `callback(chatId)` or `cancelled()` is called.
+    function pick(title, callback, cancelled) {
+        pickTitle = title
+        pickCallback = callback
+        cancelCallback = cancelled || null
+        open()
+    }
+
+    onClosed: {
+        const cancelled = cancelCallback
+        pickCallback = null
+        cancelCallback = null
+        if (cancelled)
+            cancelled()
+    }
+
     function activate(i) {
         if (i < 0 || i >= results.length)
             return
         const r = results[i]
+        if (pickCallback) {
+            const callback = pickCallback
+            cancelCallback = null
+            close()
+            callback(r.chatId)
+            return
+        }
         if (r.archived !== Backend.showArchived)
             Backend.setShowArchived(r.archived)
         Backend.selectChat(r.chatId)
@@ -55,6 +82,16 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: 6
+
+        Text {
+            Layout.fillWidth: true
+            Layout.margins: 4
+            visible: !!switcher.pickCallback
+            text: switcher.pickTitle
+            color: Theme.text
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
 
         NTextField {
             id: field

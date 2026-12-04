@@ -15,6 +15,7 @@ Popup {
 
     signal leaveRequested
     signal userRequested(int contactId)
+    signal mediaRequested
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -332,6 +333,12 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
+
+            NButton {
+                text: qsTr("Apps & media")
+                primary: false
+                onClicked: dialog.mediaRequested()
+            }
 
             NButton {
                 visible: !!dialog.info.isGroup && !!dialog.info.selfInGroup

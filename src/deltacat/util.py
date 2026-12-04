@@ -115,6 +115,42 @@ def chatlist_time(ts_ms):
     return locale.toString(dt.date(), QLocale.FormatType.ShortFormat)
 
 
+def search_snippet(text, query, color, context=60):
+    """Escaped excerpt of `text` around the first match of `query`, matches in bold."""
+    text = " ".join((text or "").split())
+    query = query.strip()
+    if not query:
+        return html.escape(text[: 2 * context])
+    pattern = re.compile(re.escape(query), re.IGNORECASE)
+    first = pattern.search(text)
+    if first and first.start() > context:
+        cut = text.rfind(" ", 0, first.start() - context // 2)
+        text = "…" + text[(cut + 1 if cut >= 0 else first.start() - context // 2) :]
+    out = []
+    pos = 0
+    for m in pattern.finditer(text):
+        out.append(html.escape(text[pos : m.start()]))
+        out.append(f'<font color="{color}"><b>{html.escape(m.group(0))}</b></font>')
+        pos = m.end()
+    out.append(html.escape(text[pos:]))
+    return "".join(out)
+
+
+def search_time(ts):
+    """Search result time: "14:44" today, "Mo 14:44" this week, else "02.12.26 14:44"."""
+    if not ts:
+        return ""
+    dt = QDateTime.fromSecsSinceEpoch(int(ts))
+    locale = QLocale()
+    clock = locale.toString(dt.time(), QLocale.FormatType.ShortFormat)
+    days = dt.date().daysTo(QDate.currentDate())
+    if days == 0:
+        return clock
+    if 0 < days < 7:
+        return f"{locale.dayName(dt.date().dayOfWeek(), QLocale.FormatType.ShortFormat).rstrip('.')} {clock}"
+    return f"{locale.toString(dt.date(), QLocale.FormatType.ShortFormat)} {clock}"
+
+
 def human_size(n):
     n = float(n or 0)
     for unit in ("B", "KB", "MB", "GB"):

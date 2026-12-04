@@ -178,6 +178,7 @@ ApplicationWindow {
                 onSearchRequested: quickSwitcher.open()
                 onQrRequested: win.showQrDialog(0)
                 onSettingsRequested: settingsDialog.show(0)
+                onAllMediaRequested: timelineView.openMedia(0, "")
                 onRemoveAccountRequested: {
                     const acc = Backend.currentAccountId
                     confirmDialog.ask(qsTr("Remove profile"), qsTr("Remove the profile %1 and all its messages from this device? This can't be undone.").arg(Backend.selfInfo.name || ""), qsTr("Remove"), () => Backend.removeAccount(acc))
@@ -231,6 +232,40 @@ ApplicationWindow {
         id: callWindowLoader
         active: Backend.calls.active && Backend.calls.available
         source: "DeltaCat/CallWindow.qml"
+    }
+
+    // Webxdc app windows (need QtWebEngine as well).
+    Loader {
+        active: Backend.webxdc.available
+        source: "DeltaCat/WebxdcWindows.qml"
+    }
+
+    function raiseWindow() {
+        if (win.visibility === Window.Minimized || win.visibility === Window.Hidden)
+            win.showNormal()
+        win.raise()
+        win.requestActivate()
+    }
+
+    Connections {
+        target: Backend.webxdc
+        // webxdc.sendToChat(): choose the chat whose draft gets the app's file/text.
+        function onShareRequested(key) {
+            win.raiseWindow()
+            quickSwitcher.pick(qsTr("Send to chat…"), chatId => Backend.webxdc.shareTo(key, chatId), () => Backend.webxdc.shareCancelled(key))
+        }
+    }
+
+    Connections {
+        target: Backend
+        function onMessageRequested(chatId, msgId) {
+            win.raiseWindow()
+        }
+        // Forward a message / share an app: pick the chat.
+        function onForwardRequested(msgId) {
+            win.raiseWindow()
+            quickSwitcher.pick(qsTr("Forward to…"), chatId => Backend.forwardMessage(msgId, chatId))
+        }
     }
 
     InviteDialog {

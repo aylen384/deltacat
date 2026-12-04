@@ -36,3 +36,5 @@ QrDialog 1.0 QrDialog.qml
 NCombo 1.0 NCombo.qml
 EmailLoginForm 1.0 EmailLoginForm.qml
 PasswordField 1.0 PasswordField.qml
+ChatSearchBar 1.0 ChatSearchBar.qml
+MediaDialog 1.0 MediaDialog.qml

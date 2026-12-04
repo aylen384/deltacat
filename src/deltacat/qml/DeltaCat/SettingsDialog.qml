@@ -591,6 +591,39 @@ Popup {
                             dialog.s.reload()
                         }
                     }
+
+                    SectionHeader {
+                        text: qsTr("Apps")
+                    }
+
+                    Hint {
+                        text: qsTr("Where the app button next to the message field finds webxdc apps to add to a chat. Leave empty for the default (%1).").arg(dialog.s.defaultWebxdcStoreUrl)
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        NTextField {
+                            id: storeUrl
+                            Layout.fillWidth: true
+                            label: qsTr("App store")
+                            placeholderText: dialog.s.defaultWebxdcStoreUrl
+                            text: dialog.s.webxdcStoreUrl === dialog.s.defaultWebxdcStoreUrl ? "" : dialog.s.webxdcStoreUrl
+                            onAccepted: dialog.s.setWebxdcStoreUrl(text)
+                            onEditingFinished: dialog.s.setWebxdcStoreUrl(text)
+                        }
+
+                        NButton {
+                            text: qsTr("Reset")
+                            primary: false
+                            enabled: dialog.s.webxdcStoreUrl !== dialog.s.defaultWebxdcStoreUrl
+                            onClicked: {
+                                storeUrl.text = ""
+                                dialog.s.setWebxdcStoreUrl("")
+                            }
+                        }
+                    }
                 }
 
                 // 2 Notifications

@@ -10,6 +10,8 @@ Rectangle {
     signal leaveGroupRequested
     signal membersRequested
     signal userRequested(int contactId)
+    signal searchRequested
+    signal mediaRequested
 
     // Clicking the avatar/title opens group settings, or the user info in a 1:1 chat.
     readonly property bool clickable: !!info.isMulti || !!info.contactId
@@ -84,6 +86,18 @@ Rectangle {
             }
         }
 
+        IconButton {
+            iconName: "search"
+            tip: qsTr("Search in chat (Ctrl+F)")
+            onClicked: root.searchRequested()
+        }
+
+        IconButton {
+            iconName: "apps"
+            tip: qsTr("Apps & media")
+            onClicked: root.mediaRequested()
+        }
+
         // Calls (1:1 chats)
         IconButton {
             visible: root.canCall
@@ -121,6 +135,11 @@ Rectangle {
             text: root.info.isMulti ? (root.info.type === "OutBroadcast" || root.info.type === "InBroadcast" ? qsTr("Channel settings") : qsTr("Group settings")) : qsTr("Contact info")
             visible: root.clickable
             onTriggered: root.openDetails()
+        }
+
+        NMenuItem {
+            text: qsTr("Apps & media")
+            onTriggered: root.mediaRequested()
         }
 
         NMenuItem {

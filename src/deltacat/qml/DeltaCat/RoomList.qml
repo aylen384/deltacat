@@ -14,6 +14,7 @@ Rectangle {
     signal searchRequested
     signal qrRequested
     signal settingsRequested
+    signal allMediaRequested
 
     color: Theme.window
 
@@ -253,6 +254,13 @@ Rectangle {
                 iconSize: 20
                 tip: qsTr("QR code: show your invite or scan one")
                 onClicked: root.qrRequested()
+            }
+
+            IconButton {
+                iconName: "apps"
+                iconSize: 20
+                tip: qsTr("Apps & media of all chats")
+                onClicked: root.allMediaRequested()
             }
 
             Item {

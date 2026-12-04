@@ -19,7 +19,7 @@ classifiers = [
     "Topic :: Communications :: Chat",
 ]
 dependencies = [
-    "PySide6>=6.6",
+    "PySide6>=6.8",
     "deltachat-rpc-client>=2.0",
     # Provides the deltachat-rpc-server binary.
     "deltachat-rpc-server>=2.0",
@@ -39,7 +39,7 @@ deltacat = "deltacat.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-deltacat = ["qml/*.qml", "qml/DeltaCat/*.qml", "qml/DeltaCat/qmldir", "qml/DeltaCat/*.svg"]
+deltacat = ["qml/*.qml", "qml/DeltaCat/*.qml", "qml/DeltaCat/qmldir", "qml/DeltaCat/*.svg", "call/*.html", "xdc/*.js"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["data/deltacat.desktop"]

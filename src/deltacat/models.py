@@ -150,6 +150,10 @@ class MessagesModel(SyncListModel):
         "callVideo",
         "callState",
         "callDuration",
+        "webxdcName",
+        "webxdcIcon",
+        "webxdcSummary",
+        "webxdcInfo",
     ]
 
     hasMoreChanged = Signal()

@@ -33,7 +33,11 @@ deltacat [LINK] [--accounts-dir DIR]
   the link is passed to the running window instead of starting a second one.
 - `--accounts-dir` – the Delta Chat accounts folder; defaults to `~/.local/share/deltacat/accounts`
   (or `$DC_ACCOUNTS_PATH`). Only one app can use an accounts folder at a time.
-- `DELTACAT_NO_CAMERA=1` – never use the camera.
+- `DELTACAT_NO_CAMERA=1` – never use the camera for QR scanning.
+- `DELTACAT_NO_MEDIA=1` – never give calls access to microphone or camera.
+
+Settings are stored in `~/.config/deltacat/deltacat.conf`, profiles in
+`~/.local/share/deltacat/accounts` and cached images in `~/.cache/deltacat`.
 
 ## Packaging
 
@@ -44,8 +48,10 @@ installs the `deltacat` command, plus `share/applications/deltacat.desktop`,
 `x-scheme-handler/openpgp4fpr`, `dcaccount` and `dclogin` MIME types; installing it (plus
 `update-desktop-database`) is all that's needed for DeltaCat to open those links.
 
-Runtime requirements: Python ≥ 3.10, PySide6 ≥ 6.6 (QtQuick, QtSvg, QtMultimedia,
-QtNetwork), `deltachat-rpc-client` and the `deltachat-rpc-server` binary.
+Runtime requirements: Python ≥ 3.10, PySide6 ≥ 6.8 (QtQuick, QtSvg, QtMultimedia,
+QtNetwork; QtWebEngine and QtWebChannel for calls and webxdc apps – without them the call
+buttons are hidden and apps can't be started),
+`deltachat-rpc-client` and the `deltachat-rpc-server` binary.
 
 ## Features
 
@@ -54,7 +60,14 @@ QtNetwork), `deltachat-rpc-client` and the `deltachat-rpc-server` binary.
   settings), invite/`DCACCOUNT:`/`DCLOGIN:` links, restore a backup, add as second device
 - Multiple profiles, unread badges, tray icon, desktop notifications (`notify-send`)
 - Messages: replies, editing, reactions, deleting, images, GIFs, files, links, message info
+- Search in a chat (search icon or Ctrl+F), "Apps & media" per chat (chat menu, contact info,
+  group settings)
 - Groups: members, name, topic, picture; contact info; QR code invites and scanning
+- Voice and video calls in 1:1 chats (WebRTC, compatible with the other Delta Chat apps)
+- [Webxdc](https://webxdc.org) apps: sandboxed (no network), status updates, send to chat,
+  file import, realtime channels and app notifications; add apps from the app store
+  (configurable, default `https://webxdc.org/apps/` like the Android app) and share them
+  with other chats
 - Settings: read receipts, media quality, relays, connectivity, storage, backups, second device
 
 ## Layout
@@ -63,6 +76,8 @@ QtNetwork), `deltachat-rpc-client` and the `deltachat-rpc-server` binary.
 - `src/deltacat/backend.py` – `Backend` QObject exposed to QML; wraps the RPC client and core events
 - `src/deltacat/settings.py` – profile settings, relays, backups, second device
 - `src/deltacat/instance.py` – single instance / link forwarding
+- `src/deltacat/calls.py`, `src/deltacat/call/call.html` – calls (signalling via core, WebRTC in QtWebEngine)
+- `src/deltacat/webxdc.py`, `src/deltacat/xdc/` – webxdc apps (URL scheme, sandbox, `webxdc.js` API)
 - `src/deltacat/links.py` – recognizing Delta Chat links on the command line
 - `run` – starts DeltaCat from the source checkout
 - `src/deltacat/qml/` – the user interface

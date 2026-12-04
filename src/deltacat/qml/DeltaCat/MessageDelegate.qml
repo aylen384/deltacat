@@ -41,12 +41,17 @@ Item {
     required property bool callVideo
     required property string callState
     required property int callDuration
+    required property string webxdcName
+    required property string webxdcIcon
+    required property string webxdcSummary
+    required property bool webxdcInfo
 
     property Item timeline
 
     readonly property bool isCall: viewType === "Call"
     readonly property bool isImage: (viewType === "Image" || viewType === "Gif" || viewType === "Sticker") && file !== ""
-    readonly property bool isFile: !isImage && !isCall && file !== ""
+    readonly property bool isWebxdc: viewType === "Webxdc" && file !== ""
+    readonly property bool isFile: !isImage && !isCall && !isWebxdc && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
     readonly property int metaWidth: 76
 
@@ -121,12 +126,24 @@ Item {
                 anchors.centerIn: parent
                 width: Math.min(implicitWidth, parent.width - 80)
                 text: root.plainText
-                color: Theme.buttonText
+                color: root.webxdcInfo && infoHover.hovered ? Theme.highlight : Theme.buttonText
                 font.pointSize: Theme.fs(12)
                 font.italic: true
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
+
+                // Posted by an app: opens it (at the place the message refers to).
+                HoverHandler {
+                    id: infoHover
+                    enabled: root.webxdcInfo && Backend.webxdc.available
+                    cursorShape: Qt.PointingHandCursor
+                }
+
+                TapHandler {
+                    enabled: root.webxdcInfo && Backend.webxdc.available
+                    onTapped: Backend.webxdc.openInfo(root.msgId)
+                }
             }
         }
     }
@@ -138,7 +155,7 @@ Item {
             id: row
 
             readonly property int topPad: root.showHeader ? 10 : 2
-            readonly property bool highlighted: root.timeline && root.timeline.highlightedMsgId === root.msgId
+            readonly property bool highlighted: root.timeline && (root.timeline.highlightedMsgId === root.msgId || root.timeline.searchMsgId === root.msgId)
             readonly property bool menuOpen: root.timeline && root.timeline.menuMsgId === root.msgId
 
             height: content.implicitHeight + topPad + 4
@@ -231,6 +248,13 @@ Item {
                     active: root.isFile
                     visible: active
                     sourceComponent: fileComponent
+                }
+
+                Loader {
+                    Layout.preferredWidth: Math.min(content.width, 340)
+                    active: root.isWebxdc
+                    visible: active
+                    sourceComponent: webxdcComponent
                 }
 
                 Loader {
@@ -424,7 +448,7 @@ Item {
             }
 
             TapHandler {
-                onTapped: root.timeline.openImage(root.file)
+                onTapped: root.timeline.openImage(root.file, undefined, root.msgId)
             }
         }
     }
@@ -442,7 +466,7 @@ Item {
             }
 
             TapHandler {
-                onTapped: root.timeline.openImage(root.file)
+                onTapped: root.timeline.openImage(root.file, undefined, root.msgId)
             }
         }
     }
@@ -516,6 +540,85 @@ Item {
 
             TapHandler {
                 onTapped: Qt.openUrlExternally(root.file)
+            }
+        }
+    }
+
+    Component {
+        id: webxdcComponent
+
+        Rectangle {
+            implicitHeight: 64
+            radius: 4
+            color: appHover.hovered ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 10
+
+                Image {
+                    Layout.preferredWidth: 48
+                    Layout.preferredHeight: 48
+                    visible: root.webxdcIcon !== ""
+                    source: root.webxdcIcon
+                    sourceSize: Qt.size(96, 96)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 48
+                    Layout.preferredHeight: 48
+                    visible: root.webxdcIcon === ""
+                    radius: 8
+                    color: Theme.highlight
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: 26
+                        height: 26
+                        color: "white"
+                        iconName: "apps"
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.webxdcName
+                        color: Theme.text
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: text !== ""
+                        text: root.webxdcSummary
+                        color: Theme.buttonText
+                        font.pointSize: Theme.fs(12)
+                        elide: Text.ElideRight
+                    }
+                }
+
+                NButton {
+                    visible: Backend.webxdc.available
+                    text: qsTr("Start")
+                    onClicked: Backend.webxdc.open(root.msgId)
+                }
+            }
+
+            HoverHandler {
+                id: appHover
+                cursorShape: Backend.webxdc.available ? Qt.PointingHandCursor : Qt.ArrowCursor
+            }
+
+            TapHandler {
+                onTapped: if (Backend.webxdc.available) Backend.webxdc.open(root.msgId)
             }
         }
     }

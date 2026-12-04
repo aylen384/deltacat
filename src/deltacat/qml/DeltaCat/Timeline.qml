@@ -7,22 +7,47 @@ Rectangle {
 
     property int highlightedMsgId: 0
     property int menuMsgId: 0
+    // The search match shown in the timeline (stays highlighted while searching).
+    readonly property int searchMsgId: searchBar.visible ? searchBar.currentMsgId : 0
+    property int pendingScrollMsgId: 0
 
     signal textDialogRequested(string title, string text)
     signal confirmRequested(string title, string text, string action, var callback)
 
     color: Theme.window
 
-    function scrollToMessage(msgId) {
-        const i = Backend.messages.indexOf("msgId", msgId)
-        if (i < 0) {
-            Backend.showNotice(qsTr("The quoted message is not loaded"))
+    // Scroll to a message of the current chat (loading older messages if needed).
+    function scrollToMessage(msgId, highlight = true) {
+        if (!Backend.revealMessage(msgId)) {
+            Backend.showNotice(qsTr("The message is not available any more"))
             return
         }
         messageView.stick = false
-        messageView.positionViewAtIndex(i, ListView.Center)
-        highlightedMsgId = msgId
-        highlightTimer.restart()
+        pendingScrollMsgId = msgId
+        scrollTimer.passes = 0
+        scrollTimer.restart()
+        if (highlight) {
+            highlightedMsgId = msgId
+            highlightTimer.restart()
+        }
+    }
+
+    // Open a chat (any chat of this profile) at a message.
+    function showMessage(chatId, msgId) {
+        if (chatId !== Backend.currentChatId)
+            Backend.openChat(chatId)
+        if (Backend.currentChatId === chatId)
+            scrollToMessage(msgId)
+    }
+
+    function saveMessageFile(msgId, fileName) {
+        saveDialog.msgId = msgId
+        saveDialog.currentName = fileName
+        saveDialog.open()
+    }
+
+    function openMedia(chatId, name) {
+        mediaDialog.show(chatId, name)
     }
 
     function openMessageMenu(delegate, anchorItem) {
@@ -51,8 +76,10 @@ Rectangle {
         groupDialog.open()
     }
 
-    function openImage(url) {
-        imageViewer.show(url)
+    // Images of `chatId` (0: all chats; default: the current chat) can be stepped through.
+    function openImage(url, chatId, msgId) {
+        const id = chatId === undefined ? Backend.currentChatId : chatId
+        imageViewer.show(url, Backend.chatImages(id), id === 0, msgId)
     }
 
     function replyTo(msgId) {
@@ -64,6 +91,38 @@ Rectangle {
         id: highlightTimer
         interval: 1500
         onTriggered: tl.highlightedMsgId = 0
+    }
+
+    // Positions after the view has handled model changes (and once more after the
+    // delegates around the target got their real heights).
+    Timer {
+        id: scrollTimer
+
+        property int passes: 0
+
+        interval: passes === 0 ? 0 : 60
+        onTriggered: {
+            const i = Backend.messages.indexOf("msgId", tl.pendingScrollMsgId)
+            if (i < 0)
+                return
+            messageView.stick = false
+            messageView.positionViewAtIndex(i, ListView.Center)
+            if (++passes < 2)
+                restart()
+        }
+    }
+
+    Connections {
+        target: Backend
+        function onMessageRequested(chatId, msgId) {
+            tl.showMessage(chatId, msgId)
+        }
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: Backend.currentChatId !== 0
+        onActivated: searchBar.open()
     }
 
     // Shown when no chat is open.
@@ -111,6 +170,14 @@ Rectangle {
             onMembersRequested: groupDialog.open()
             onUserRequested: contactId => userDialog.show(contactId)
             onLeaveGroupRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup())
+            onSearchRequested: searchBar.visible ? searchBar.close() : searchBar.open()
+            onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
+        }
+
+        ChatSearchBar {
+            id: searchBar
+            Layout.fillWidth: true
+            onJumpRequested: msgId => tl.scrollToMessage(msgId, false)
         }
 
         Rectangle {
@@ -323,6 +390,7 @@ Rectangle {
 
     ImageViewer {
         id: imageViewer
+        onSaveRequested: (msgId, fileName) => tl.saveMessageFile(msgId, fileName)
     }
 
     MessageInfoDialog {
@@ -332,12 +400,27 @@ Rectangle {
     UserDialog {
         id: userDialog
         onTextRequested: (title, text) => tl.textDialogRequested(title, text)
+        onMediaRequested: (chatId, name) => tl.openMedia(chatId, name)
     }
 
     GroupDialog {
         id: groupDialog
         onUserRequested: contactId => userDialog.show(contactId)
+        onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         onLeaveRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup())
+    }
+
+    MediaDialog {
+        id: mediaDialog
+        onImageRequested: (url, msgId) => tl.openImage(url, mediaDialog.chatId, msgId)
+        onSaveRequested: (msgId, fileName) => tl.saveMessageFile(msgId, fileName)
+        onDeleteRequested: msgId => tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(msgId, false))
+        onShowInChatRequested: (chatId, msgId) => {
+            mediaDialog.close()
+            userDialog.close()
+            groupDialog.close()
+            tl.showMessage(chatId, msgId)
+        }
     }
 
     NFileDialog {
@@ -372,13 +455,23 @@ Rectangle {
             onTriggered: composer.startEdit(messageMenu.msg.msgId)
         }
         NMenuItem {
+            text: !!messageMenu.msg && messageMenu.msg.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
+            visible: !!messageMenu.msg && !messageMenu.msg.isInfo && messageMenu.msg.viewType !== "Call"
+            onTriggered: Backend.requestForward(messageMenu.msg.msgId)
+        }
+        NMenuItem {
             text: qsTr("Copy text")
             visible: !!messageMenu.msg && messageMenu.msg.plainText !== ""
             onTriggered: Backend.copyText(messageMenu.msg.plainText)
         }
         NMenuItem {
+            text: qsTr("Start app")
+            visible: !!messageMenu.msg && messageMenu.msg.viewType === "Webxdc" && Backend.webxdc.available
+            onTriggered: Backend.webxdc.open(messageMenu.msg.msgId)
+        }
+        NMenuItem {
             text: qsTr("Open file")
-            visible: !!messageMenu.msg && messageMenu.msg.file !== ""
+            visible: !!messageMenu.msg && messageMenu.msg.file !== "" && messageMenu.msg.viewType !== "Webxdc"
             onTriggered: Qt.openUrlExternally(messageMenu.msg.file)
         }
         NMenuItem {
