@@ -111,6 +111,10 @@ Popup {
                                 color: tab.checked ? Theme.highlight : "transparent"
                             }
                         }
+
+                        HoverHandler {
+                            cursorShape: Qt.PointingHandCursor
+                        }
                     }
                 }
             }
