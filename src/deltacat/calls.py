@@ -223,11 +223,19 @@ class Calls(QObject):
                     if self._call.get("hangUpPending"):
                         self._end_in_core()
 
-            self._async(lambda: self._rpc.place_outgoing_call(acc, c["chatId"], sdp, c["video"]), placed)
+            self._async(
+                lambda: self._rpc.place_outgoing_call(acc, c["chatId"], sdp, c["video"]),
+                placed,
+                lambda e: self._failed(acc, c["chatId"], e),
+            )
         elif cmd == "accept":
             self._stop_alerting()
             sdp = msg.get("sdp", "")
-            self._async(lambda: self._rpc.accept_incoming_call(acc, c["msgId"], sdp))
+            self._async(
+                lambda: self._rpc.accept_incoming_call(acc, c["msgId"], sdp),
+                None,
+                lambda e: self._failed(acc, c["chatId"], e),
+            )
         elif cmd == "prefs":
             self._save_prefs(msg.get("prefs") or {})
         elif cmd == "state":
@@ -245,7 +253,11 @@ class Calls(QObject):
                 self._set(hangUpPending=True)
             self._end_in_core()
             self._set(ended=True)
-            QTimer.singleShot(1200, self.close)
+            reason = msg.get("reason")
+            if reason:
+                # Ended by the page because of network trouble (or no answer).
+                self._backend.notice.emit(reason)
+            QTimer.singleShot(2500 if reason else 1200, self.close)
 
     def _stop_alerting(self):
         from . import notifications
@@ -267,6 +279,16 @@ class Calls(QObject):
         self.runScript.emit(f"dc.remoteEnded({json.dumps(text)})")
         QTimer.singleShot(1500, self.close)
 
+    def _failed(self, acc, chat_id, err):
+        """Placing or accepting the call failed in core: end the call instead of hanging."""
+        c = self._call
+        if not c or c.get("ended") or c.get("acc") != acc or c.get("chatId") != chat_id:
+            return
+        text = error_text(err)
+        self._backend.notice.emit(text)
+        self._end_in_core()
+        self._finish(text)
+
     @Slot()
     def close(self):
         """Close the call window (ends the call in core if it is still running)."""
@@ -276,7 +298,7 @@ class Calls(QObject):
         self._call = {}
         self.changed.emit()
 
-    def _async(self, fn, on_done=None):
+    def _async(self, fn, on_done=None, on_error=None):
         import threading
 
         def run():
@@ -284,7 +306,7 @@ class Calls(QObject):
                 res = fn()
             except Exception as e:
                 logging.warning("call: %s", error_text(e))
-                self.asyncDone.emit(lambda err: self._backend.notice.emit(error_text(err)), e)
+                self.asyncDone.emit(on_error or (lambda err: self._backend.notice.emit(error_text(err))), e)
             else:
                 self.asyncDone.emit(on_done, res)
 

@@ -59,6 +59,8 @@ buttons are hidden and apps can't be started),
 - Profiles: create a chatmail profile (any relay), log in with email (advanced server
   settings), invite/`DCACCOUNT:`/`DCLOGIN:` links, restore a backup, add as second device
 - Multiple profiles, unread badges, tray icon, desktop notifications (`notify-send`)
+- Sounds for new messages, incoming calls and outgoing calls (each can be switched off), taken
+  from the freedesktop sound theme (`sound-theme-freedesktop`); call sounds stop after 60 s
 - Messages: replies, editing, reactions, deleting, images, GIFs, files, links, message info
 - Search in a chat (search icon or Ctrl+F), "Apps & media" per chat (chat menu, contact info,
   group settings)
@@ -77,6 +79,7 @@ buttons are hidden and apps can't be started),
 - `src/deltacat/settings.py` – profile settings, relays, backups, second device
 - `src/deltacat/instance.py` – single instance / link forwarding
 - `src/deltacat/calls.py`, `src/deltacat/call/call.html` – calls (signalling via core, WebRTC in QtWebEngine)
+- `src/deltacat/sounds.py` – message and call sounds
 - `src/deltacat/webxdc.py`, `src/deltacat/xdc/` – webxdc apps (URL scheme, sandbox, `webxdc.js` API)
 - `src/deltacat/links.py` – recognizing Delta Chat links on the command line
 - `run` – starts DeltaCat from the source checkout

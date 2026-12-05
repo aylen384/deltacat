@@ -125,12 +125,23 @@ let iceChannel = null, muteChannel = null;
 let iceBuffer = [];
 let state = "";
 let startedAt = 0;
+let tickTimer = 0;
+let stateTimer = 0;
 let ended = false;
 let remoteMuted = { audioEnabled: true, videoEnabled: true };
+
+// Give up if a state lasts too long (e.g. the network is gone and core can't deliver
+// the offer/answer, or the media connection doesn't come back).
+const TIMEOUTS = {
+  ringing: [90000, "No answer"],
+  connecting: [45000, "Could not connect"],
+  reconnecting: [30000, "Connection lost"],
+};
 
 function setStatus(text) { $("status").textContent = text; }
 
 function setState(s) {
+  if (ended) return;
   state = s;
   toPython("state", { state: s });
   const labels = {
@@ -138,15 +149,21 @@ function setState(s) {
     calling: "Calling…",
     ringing: "Ringing…",
     connecting: "Connecting…",
-    failed: "Connection failed",
+    reconnecting: "Reconnecting…",
   };
+  clearTimeout(stateTimer);
+  if (TIMEOUTS[s]) {
+    const [ms, text] = TIMEOUTS[s];
+    stateTimer = setTimeout(() => { if (state === s) connectionLost(text); }, ms);
+  }
   if (s === "active") {
-    startedAt = Date.now();
+    // Keep counting from the first connect when the connection comes back.
+    if (!startedAt) startedAt = Date.now();
     tick();
-    updateRemoteView();
   } else {
     setStatus(labels[s] || "");
   }
+  updateRemoteView();
   const incoming = s === "incoming";
   $("accept").classList.toggle("hidden", !incoming);
   $("acceptVideo").classList.toggle("hidden", !incoming || !cfg.video);
@@ -156,10 +173,11 @@ function setState(s) {
 }
 
 function tick() {
+  clearTimeout(tickTimer);
   if (state !== "active" || ended) return;
   const s = Math.floor((Date.now() - startedAt) / 1000);
   setStatus(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
-  setTimeout(tick, 1000);
+  tickTimer = setTimeout(tick, 1000);
 }
 
 // ---------------------------------------------------------------- remote media
@@ -211,10 +229,20 @@ function makePeerConnection() {
       updateRemoteView();
     } catch (_) {}
   };
+  // The other side closed its connection (hung up): its data channels close while the
+  // connection is still up. Core's CallEnded can take much longer to arrive, and in the
+  // meantime the connection would turn "disconnected" and look like network trouble.
+  const peerClosed = () => { if (!ended && pc.connectionState === "connected") hangup(); };
+  iceChannel.onclose = peerClosed;
+  muteChannel.onclose = peerClosed;
   pc.ontrack = onRemoteTrack;
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === "connected") setState("active");
-    else if (pc.connectionState === "failed") setState("failed");
+    if (ended) return;
+    const cs = pc.connectionState;
+    if (cs === "connected") setState("active");
+    else if (cs === "disconnected" && state === "active") setState("reconnecting");
+    // Without new signalling through core (ICE restart) the connection can't recover.
+    else if (cs === "failed") connectionLost(startedAt ? "Connection lost" : "Could not connect");
   };
 }
 
@@ -480,6 +508,8 @@ function hideControls() {
 
 function stopEverything() {
   ended = true;
+  clearTimeout(stateTimer);
+  clearTimeout(tickTimer);
   hideControls();
   if (pc) pc.close();
   localStream.getTracks().forEach((t) => t.stop());
@@ -492,6 +522,14 @@ function hangup() {
   stopEverything();
   setStatus("Call ended");
   toPython("end");
+}
+
+// Network trouble: end the call in core (so the other side knows) and show why.
+function connectionLost(text) {
+  if (ended) return;
+  stopEverything();
+  setStatus(text);
+  toPython("end", { reason: text });
 }
 
 $("accept").onclick = () => accept(false);
@@ -514,6 +552,7 @@ window.dc = {
   },
   // The other side accepted our call.
   onAnswer(sdp) {
+    if (ended) return;
     setState("connecting");
     pc.setRemoteDescription({ type: "answer", sdp });
   },
