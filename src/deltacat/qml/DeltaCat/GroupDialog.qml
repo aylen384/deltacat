@@ -12,6 +12,14 @@ Popup {
     property var members: []
     property var candidates: []
     property bool adding: false
+    // Filtering the member list by name.
+    property bool searching: false
+    readonly property var shownMembers: {
+        const q = searchField.text.trim().toLowerCase()
+        if (!searching || !q)
+            return members
+        return members.filter(m => m.name.toLowerCase().includes(q))
+    }
 
     signal leaveRequested
     signal userRequested(int contactId)
@@ -48,6 +56,7 @@ Popup {
         // Take keyboard focus so Esc closes the dialog right away.
         contentItem.forceActiveFocus()
         adding = false
+        searching = false
         searchField.text = ""
         resetFields()
         reload()
@@ -259,6 +268,18 @@ Popup {
             }
 
             IconButton {
+                visible: !dialog.adding
+                iconName: dialog.searching ? "close" : "search"
+                tip: dialog.searching ? qsTr("Stop searching") : dialog.isChannel ? qsTr("Search recipients") : qsTr("Search members")
+                onClicked: {
+                    dialog.searching = !dialog.searching
+                    searchField.text = ""
+                    if (dialog.searching)
+                        searchField.forceActiveFocus()
+                }
+            }
+
+            IconButton {
                 visible: dialog.canManage && dialog.info.isGroup
                 iconName: "link"
                 tip: qsTr("Invite with QR code")
@@ -271,6 +292,7 @@ Popup {
                 tip: dialog.adding ? qsTr("Done adding") : qsTr("Add members")
                 onClicked: {
                     dialog.adding = !dialog.adding
+                    dialog.searching = false
                     searchField.text = ""
                     dialog.reload()
                     if (dialog.adding)
@@ -281,10 +303,20 @@ Popup {
 
         NTextField {
             id: searchField
-            visible: dialog.adding
+            visible: dialog.adding || dialog.searching
             Layout.fillWidth: true
-            placeholderText: qsTr("Search contacts…")
+            placeholderText: dialog.adding ? qsTr("Search contacts…") : qsTr("Search by name…")
             onTextChanged: if (dialog.adding) dialog.candidates = Backend.memberCandidates(text)
+            // Esc first ends the member search, then closes the dialog.
+            Keys.onEscapePressed: event => {
+                if (dialog.searching) {
+                    dialog.searching = false
+                    text = ""
+                    dialog.contentItem.forceActiveFocus()
+                } else {
+                    event.accepted = false
+                }
+            }
         }
 
         ListView {
@@ -294,7 +326,7 @@ Popup {
             Layout.minimumHeight: 96
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            model: dialog.adding ? dialog.candidates : dialog.members
+            model: dialog.adding ? dialog.candidates : dialog.shownMembers
             ScrollBar.vertical: ScrollBar {}
 
             WheelScroll {
@@ -326,7 +358,7 @@ Popup {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 color: Theme.buttonText
-                text: dialog.adding ? qsTr("No contacts to add. People need to have chatted with you (or scanned your invite link) before they can be added.") : qsTr("No members")
+                text: dialog.adding ? qsTr("No contacts to add. People need to have chatted with you (or scanned your invite link) before they can be added.") : dialog.members.length > 0 ? qsTr("No members match") : qsTr("No members")
             }
         }
 
