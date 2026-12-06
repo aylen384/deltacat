@@ -848,6 +848,18 @@ class Backend(QObject):
         self._load_draft()
 
     @Slot(int)
+    def selectAdjacentChat(self, step):
+        """Select the chat `step` rows above (negative) or below the current one in the chat list."""
+        ids = [it["chatId"] for it in self._chats._items if not it["isArchiveLink"]]
+        if not ids:
+            return
+        if self._chat in ids:
+            pos = (ids.index(self._chat) + step) % len(ids)
+        else:
+            pos = 0 if step > 0 else len(ids) - 1
+        self.selectChat(ids[pos])
+
+    @Slot(int)
     def openChat(self, chat_id):
         """Select a chat, switching between the normal and the archived chat list as needed."""
         try:

@@ -286,4 +286,18 @@ ApplicationWindow {
         enabled: !!Backend.selfInfo.configured
         onActivated: settingsDialog.show(0)
     }
+
+    Shortcut {
+        sequence: "Ctrl+PgUp"
+        context: Qt.ApplicationShortcut
+        enabled: !!Backend.selfInfo.configured
+        onActivated: Backend.selectAdjacentChat(-1)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+PgDown"
+        context: Qt.ApplicationShortcut
+        enabled: !!Backend.selfInfo.configured
+        onActivated: Backend.selectAdjacentChat(1)
+    }
 }

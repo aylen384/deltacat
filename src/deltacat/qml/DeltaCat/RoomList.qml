@@ -178,6 +178,16 @@ Rectangle {
                 flickable: list
             }
 
+            // Keep the selected chat visible, e.g. when switching with Ctrl+PgUp/PgDown.
+            Connections {
+                target: Backend
+                function onChatChanged() {
+                    const i = Backend.chats.indexOf("chatId", Backend.currentChatId)
+                    if (i >= 0)
+                        list.positionViewAtIndex(i, ListView.Contain)
+                }
+            }
+
             delegate: RoomDelegate {
                 onContextMenuRequested: (chatId, muted, pinned) => {
                     roomMenu.chatId = chatId
