@@ -191,6 +191,9 @@ class Backend(QObject):
         self._dirty = set()
         self._flush_timer = QTimer(self, singleShot=True, interval=40)
         self._flush_timer.timeout.connect(self._flush)
+        # Delays showing "Updating…" while connected, so quick fetches don't flash it.
+        self._working_timer = QTimer(self, singleShot=True, interval=1000)
+        self._working_timer.timeout.connect(lambda: self._rpc and self._load_connectivity(settled=True))
 
         self.eventArrived.connect(self._on_event)
         self.asyncDone.connect(lambda cb, res: cb and cb(res))
@@ -474,11 +477,16 @@ class Backend(QObject):
         }
         self.selfInfoChanged.emit()
 
-    def _load_connectivity(self):
+    def _load_connectivity(self, settled=False):
         value = self._rpc.get_connectivity(self._acc) if self._self_info.get("configured") else 0
         # Core only notices a lost connection after a timeout; show it right away.
         if self._offline and value:
             value = min(value, 1000)
+        if 3000 <= value < 4000 and self._connectivity >= 4000 and not settled:
+            if not self._working_timer.isActive():
+                self._working_timer.start()
+            return
+        self._working_timer.stop()
         if value != self._connectivity:
             self._connectivity = value
             self.connectivityChanged.emit()
