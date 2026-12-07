@@ -58,7 +58,6 @@ class PortalFileDialog(QObject):
     rejected = Signal()
     failed = Signal()
 
-    titleChanged = Signal()
     settingsChanged = Signal()
 
     def __init__(self, parent=None):

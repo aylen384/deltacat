@@ -57,6 +57,15 @@ Rectangle {
         jumpRequested(results[current].msgId)
     }
 
+    // Next older / newer match; from no match, older starts at the newest and newer at the oldest.
+    function older() {
+        go(current + 1)
+    }
+
+    function newer() {
+        go(current < 0 ? results.length - 1 : current - 1)
+    }
+
     Connections {
         target: Backend
         function onChatChanged() {
@@ -106,8 +115,10 @@ Rectangle {
                     }
                     if (bar.listOpen && !shift)
                         bar.go(bar.listIndex)
+                    else if (shift)
+                        bar.newer()
                     else
-                        bar.go(bar.current + (shift ? -1 : 1))
+                        bar.older()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Escape) {
                     if (bar.listOpen)
@@ -119,13 +130,13 @@ Rectangle {
                     if (bar.listOpen)
                         bar.listIndex = Math.min(bar.results.length - 1, bar.listIndex + 1)
                     else
-                        bar.go(bar.current - 1)
+                        bar.newer()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Up) {
                     if (bar.listOpen)
                         bar.listIndex = Math.max(0, bar.listIndex - 1)
                     else
-                        bar.go(bar.current + 1)
+                        bar.older()
                     event.accepted = true
                 }
             }
@@ -144,7 +155,7 @@ Rectangle {
             enabled: bar.results.length > 0
             opacity: enabled ? 1 : 0.4
             tip: qsTr("Older match (Enter)")
-            onClicked: bar.go(bar.current + 1)
+            onClicked: bar.older()
         }
 
         IconButton {
@@ -152,7 +163,7 @@ Rectangle {
             enabled: bar.results.length > 0
             opacity: enabled ? 1 : 0.4
             tip: qsTr("Newer match (Shift+Enter)")
-            onClicked: bar.go(bar.current - 1)
+            onClicked: bar.newer()
         }
 
         IconButton {

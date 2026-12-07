@@ -8,9 +8,11 @@ import os
 import threading
 import time
 
-from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QImage
 from PySide6.QtMultimedia import QVideoFrame
+
+from .util import local_path
 
 try:
     import numpy
@@ -45,6 +47,8 @@ class QrScanner(QObject):
     found = Signal(str)
     videoSinkChanged = Signal()
     activeChanged = Signal()
+    # Emitted by the decoding thread; delivered (queued) in the scanner's thread.
+    _decoded = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -52,6 +56,7 @@ class QrScanner(QObject):
         self._active = False
         self._busy = False
         self._last = 0.0
+        self._decoded.connect(self._on_decoded)
 
     available = Property(bool, lambda s: zxingcpp is not None, constant=True)
     # Lets tests and people without a camera keep it off: DELTACAT_NO_CAMERA=1
@@ -104,14 +109,18 @@ class QrScanner(QObject):
                 text = decode_qimage(image)
             finally:
                 self._busy = False
-            if text and self._active:
-                self._active = False
-                self.found.emit(text)
+            if text:
+                self._decoded.emit(text)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_decoded(self, text):
+        if self._active:
+            self._set_active(False)
+            self.found.emit(text)
 
     @Slot(str, result=str)
     def decodeFile(self, url):
         """Decode a QR code from an image file (file URL or path); "" if none found."""
-        path = QUrl(url).toLocalFile() if "://" in url else url
+        path = local_path(url)
         return decode_qimage(QImage(path))

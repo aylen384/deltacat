@@ -2,12 +2,18 @@ import html
 import re
 import unicodedata
 
-from PySide6.QtCore import QDate, QDateTime, QLocale
+from PySide6.QtCore import QDate, QDateTime, QLocale, QUrl
 
 URL_RE = re.compile(
-    r"(?P<url>(?:https?://|www\.)[^\s<>\"]+[^\s<>\"'.,:;!?)\]])"
+    r"(?P<url>(?:https?://|www\.|(?i:openpgp4fpr|dcaccount|dclogin):)[^\s<>\"]+[^\s<>\"'.,:;!?)\]])"
     r"|(?P<mail>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)"
 )
+
+
+def local_path(url):
+    """File path for a file URL from QML; plain paths are returned unchanged."""
+    url = url or ""
+    return QUrl(url).toLocalFile() if "://" in url else url
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

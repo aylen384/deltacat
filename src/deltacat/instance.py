@@ -39,6 +39,8 @@ class InstanceServer(QObject):
     def __init__(self, accounts_dir, parent=None):
         super().__init__(parent)
         self._server = QLocalServer(self)
+        # Only this user may hand links to the running app.
+        self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         name = server_name(accounts_dir)
         if not self._server.listen(name):
             # Left over from a crashed instance.
@@ -58,4 +60,5 @@ class InstanceServer(QObject):
                 msg = json.loads(bytes(sock.readLine()).decode())
             except ValueError:
                 continue
-            self.activated.emit(msg.get("url", ""))
+            if isinstance(msg, dict) and isinstance(msg.get("url", ""), str):
+                self.activated.emit(msg.get("url", ""))

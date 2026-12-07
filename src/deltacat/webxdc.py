@@ -23,7 +23,7 @@ from PySide6.QtQml import QQmlComponent
 
 from . import notifications
 from .models import SyncListModel
-from .util import error_text
+from .util import error_text, local_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEME = b"webxdc"
@@ -576,7 +576,7 @@ class Webxdc(QObject):
             return
         files = []
         for url in urls:
-            path = QUrl(url).toLocalFile() if "://" in url else url
+            path = local_path(url)
             try:
                 with open(path, "rb") as f:
                     data = base64.b64encode(f.read()).decode()
@@ -593,21 +593,32 @@ class Webxdc(QObject):
         inst.bridge.filesImported.emit(request_id, json.dumps(files))
 
     def _request_share(self, inst, data):
+        # Comes from the app: it can call the bridge directly, bypassing webxdc.js.
         try:
             share = json.loads(data)
         except ValueError:
             return "invalid data"
+        if not isinstance(share, dict):
+            return "invalid data"
+        text = share.get("text") or ""
+        if not isinstance(text, str):
+            return "text must be a string"
         file = share.get("file") or None
-        if file:
+        if file is not None:
+            if not isinstance(file, dict):
+                return "invalid file"
+            name, data64 = file.get("name"), file.get("data") or ""
+            if not isinstance(name, str) or not name.strip():
+                return "file name is missing"
+            if not isinstance(data64, str):
+                return "file data is not base64"
             try:
-                file["bytes"] = base64.b64decode(file.get("data") or "")
+                file = {"name": name, "bytes": base64.b64decode(data64)}
             except ValueError:
                 return "file data is not base64"
-            if not file.get("name"):
-                return "file name is missing"
-        if not file and not (share.get("text") or "").strip():
+        if not file and not text.strip():
             return "nothing to send"
-        self._shares[inst.key] = {"text": share.get("text") or "", "file": file}
+        self._shares[inst.key] = {"text": text, "file": file}
         if inst.acc != self._backend._acc:
             self._backend.selectAccount(inst.acc)
         self.shareRequested.emit(inst.key)

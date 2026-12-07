@@ -287,7 +287,8 @@ Item {
                     selectionColor: Theme.highlight
                     selectedTextColor: Theme.highlightedText
                     font.pointSize: Theme.fs(root.emojiOnly ? 40 : 14)
-                    onLinkActivated: link => Qt.openUrlExternally(link)
+                    // Delta Chat links are opened here, everything else (incl. mailto:) outside.
+                    onLinkActivated: link => Backend.isDeltaChatLink(link) ? Backend.openUrl(link) : Qt.openUrlExternally(link)
 
                     HoverHandler {
                         cursorShape: body.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor

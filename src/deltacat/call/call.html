@@ -532,8 +532,14 @@ function connectionLost(text) {
   toPython("end", { reason: text });
 }
 
-$("accept").onclick = () => accept(false);
-$("acceptVideo").onclick = () => accept(true);
+// Setting up WebRTC failed (no offer/answer could be made): end instead of hanging.
+function setupFailed(err) {
+  console.log("call setup failed", String(err));
+  connectionLost("Could not start the call");
+}
+
+$("accept").onclick = () => accept(false).catch(setupFailed);
+$("acceptVideo").onclick = () => accept(true).catch(setupFailed);
 $("decline").onclick = hangup;
 $("hangup").onclick = hangup;
 $("mic").onclick = toggleMic;
@@ -547,14 +553,17 @@ window.dc = {
     $("name").textContent = cfg.name || "";
     if (cfg.avatar) $("avatar").src = cfg.avatar; else $("avatar").classList.add("hidden");
     if (prefs.audioOutput && $("remoteAudio").setSinkId) $("remoteAudio").setSinkId(prefs.audioOutput).catch(() => {});
-    if (cfg.mode === "outgoing") startOutgoing();
+    if (cfg.mode === "outgoing") startOutgoing().catch(setupFailed);
     else setState("incoming");
   },
   // The other side accepted our call.
   onAnswer(sdp) {
     if (ended) return;
     setState("connecting");
-    pc.setRemoteDescription({ type: "answer", sdp });
+    pc.setRemoteDescription({ type: "answer", sdp }).catch((err) => {
+      console.log("bad answer", String(err));
+      connectionLost("Could not connect");
+    });
   },
   // The call was ended by the other side (or on another device).
   remoteEnded(text) {

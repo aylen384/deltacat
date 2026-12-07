@@ -11,6 +11,7 @@ from PySide6.QtNetwork import QNetworkInformation
 from . import notifications, sounds
 from .avatars import avatar_file
 from .calls import Calls
+from .links import is_link
 from .models import AccountsModel, ChatsModel, MessagesModel
 from .qrimage import qr_image_url
 from .settings import Settings
@@ -24,6 +25,7 @@ from .util import (
     full_time,
     human_size,
     is_emoji_only,
+    local_path,
     msg_time,
     rich_text,
     search_snippet,
@@ -32,7 +34,6 @@ from .util import (
 
 PAGE_SIZE = 150
 SELF_ID = 1
-DEVICE_ID = 5
 ARCHIVED_ONLY = 0x01
 STATE_NAMES = {18: "pending", 20: "pending", 24: "failed", 26: "delivered", 28: "read"}
 LINK_COLOR = "#38a3d8"
@@ -109,7 +110,10 @@ def clean_login_params(params):
         if value is None:
             continue
         if key.endswith("Port"):
-            value = int(value)
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                continue
         out[key] = value
     out.setdefault("password", "")
     return out
@@ -209,13 +213,19 @@ class Backend(QObject):
             self._startup_error = error_text(e)
             self.startupErrorChanged.emit()
             return
-        ids = self._rpc.get_all_account_ids()
-        if not ids:
-            ids = [self._rpc.add_account()]
-        selected = self._rpc.get_selected_account_id()
-        self._rpc.start_io_for_all_accounts()
-        self._watch_network()
-        self._select_account(selected if selected in ids else ids[0])
+        try:
+            ids = self._rpc.get_all_account_ids()
+            if not ids:
+                ids = [self._rpc.add_account()]
+            selected = self._rpc.get_selected_account_id()
+            self._rpc.start_io_for_all_accounts()
+            self._watch_network()
+            self._select_account(selected if selected in ids else ids[0])
+        except Exception as e:
+            logging.exception("loading the profiles failed")
+            self.shutdown()
+            self._startup_error = error_text(e)
+            self.startupErrorChanged.emit()
 
     def _watch_network(self):
         # Core doesn't notice network changes by itself; it relies on maybe_network().
@@ -1111,7 +1121,7 @@ class Backend(QObject):
 
     @Slot(str)
     def sendFile(self, url):
-        path = QUrl(url).toLocalFile() if "://" in url else url
+        path = local_path(url)
         if not path or not self._chat:
             return
         acc, chat = self._acc, self._chat
@@ -1263,7 +1273,7 @@ class Backend(QObject):
 
     @Slot(int, str)
     def saveFile(self, msg_id, url):
-        path = QUrl(url).toLocalFile()
+        path = local_path(url)
         if not path:
             return
         try:
@@ -1298,6 +1308,11 @@ class Backend(QObject):
     def openUrl(self, url):
         self.urlRequested.emit(url)
 
+    @Slot(str, result=bool)
+    def isDeltaChatLink(self, url):
+        """Invite, contact and relay links, which DeltaCat opens itself (mailto: isn't one)."""
+        return is_link(url)
+
     @Slot(result=str)
     def clipboardText(self):
         return QGuiApplication.clipboard().text()
@@ -1331,6 +1346,8 @@ class Backend(QObject):
                     return f"This link can't be used to start a chat ({kind})"
         except Exception as e:
             return error_text(e)
+        if self._archived:
+            self.setShowArchived(False)
         self._load_chats()
         self.selectChat(chat)
         return ""
@@ -1344,6 +1361,8 @@ class Backend(QObject):
             chat = self._rpc.create_group_chat(self._acc, name, False)
         except Exception as e:
             return error_text(e)
+        if self._archived:
+            self.setShowArchived(False)
         self._load_chats()
         self.selectChat(chat)
         return ""
@@ -1482,7 +1501,7 @@ class Backend(QObject):
     @Slot(str)
     def setChatImage(self, url):
         """Set (file URL) or remove (empty string) the current group's/channel's picture."""
-        path = QUrl(url).toLocalFile() if url else None
+        path = local_path(url)
         self._call(self._rpc.set_chat_profile_image, self._acc, self._chat, path or None)
         self._load_chat_info()
         self._load_chats()
@@ -1721,7 +1740,7 @@ class Backend(QObject):
 
     @Slot(str)
     def setAvatar(self, url):
-        path = QUrl(url).toLocalFile() if url else None
+        path = local_path(url)
         self._call(self._rpc.set_config, self._acc, "selfavatar", path or None)
         self._load_self()
         self._load_accounts()
@@ -1749,9 +1768,13 @@ class Backend(QObject):
     @Slot(int)
     def removeAccount(self, acc):
         self._call(self._rpc.remove_account, acc)
-        ids = self._rpc.get_all_account_ids()
-        if not ids:
-            ids = [self._rpc.add_account()]
+        try:
+            ids = self._rpc.get_all_account_ids()
+            if not ids:
+                ids = [self._rpc.add_account()]
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return
         if acc == self._acc or self._acc not in ids:
             self._select_account(ids[0])
         else:
@@ -1849,7 +1872,7 @@ class Backend(QObject):
     @Slot(str)
     def importBackup(self, url):
         """Restore a profile from a backup file (.tar exported by Delta Chat)."""
-        path = QUrl(url).toLocalFile() if "://" in url else url
+        path = local_path(url)
         if not path:
             return
         self._configure(f"Importing {os.path.basename(path)}…", lambda acc: self._rpc.import_backup(acc, path, None))

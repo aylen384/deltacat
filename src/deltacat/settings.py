@@ -11,11 +11,11 @@ import os
 import re
 import threading
 
-from PySide6.QtCore import Property, QBuffer, QIODevice, QObject, QRectF, QSettings, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QBuffer, QIODevice, QObject, QRectF, QSettings, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter
 
 from .qrimage import qr_image_url
-from .util import error_text, human_size
+from .util import error_text, human_size, local_path
 
 DOT_COLORS = {"red": "#f33b2d", "green": "#34c759", "yellow": "#fdc625", "grey": "#808080"}
 # Webxdc app store, as in the Android app (Prefs.DEFAULT_WEBXDC_STORE_URL).
@@ -420,7 +420,7 @@ class Settings(QObject):
 
     @Slot(str, str)
     def exportBackup(self, folder_url, passphrase):
-        folder = QUrl(folder_url).toLocalFile() if "://" in folder_url else folder_url
+        folder = local_path(folder_url)
         if not folder or not os.path.isdir(folder):
             self._set_job(kind="backup", busy=False, error="Please choose a folder.", status="")
             return
@@ -438,10 +438,19 @@ class Settings(QObject):
                 self._set_job(status="Backup exported.")
 
         def failed(e):
-            self._rpc.start_io(acc)
+            self._restart_io(acc)
             self._set_job(busy=False, status="", error=error_text(e))
 
         self._async(run, done, failed)
+
+    def _restart_io(self, acc):
+        """Restart I/O after a backup or transfer (which stop it); errors only go to the log."""
+        if not self._rpc:
+            return
+        try:
+            self._rpc.start_io(acc)
+        except Exception:
+            logging.exception("start_io failed")
 
     # ------------------------------------------------------------------ second device
 
@@ -459,13 +468,13 @@ class Settings(QObject):
         def provided(_):
             ok = self._second.get("status", "").startswith("Second device set up")
             self._set_second(busy=False, qr="", qrImage="", status=self._second["status"] if ok else "")
-            self._rpc.start_io(acc)
+            self._restart_io(acc)
 
         def provide_failed(e):
             msg = error_text(e)
             cancelled = "cancel" in msg.lower() or "stopped" in msg.lower()
             self._set_second(busy=False, qr="", qrImage="", status="", error="" if cancelled else msg)
-            self._rpc.start_io(acc)
+            self._restart_io(acc)
 
         def fetch_qr():
             qr = self._rpc.get_backup_qr(acc)
