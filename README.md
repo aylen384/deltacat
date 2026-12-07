@@ -8,13 +8,12 @@ It talks to Delta Chat core through `deltachat-rpc-client` / `deltachat-rpc-serv
 ## Install
 
 ```
-pip install --user .            # or: pip install --user '.[all]' for QR scanning + portal dialogs
+pip install --user .            # or: pip install --user '.[all]' for QR scanning
 ```
 
 Optional extras:
 
 - `qr` – `zxing-cpp` and `numpy` for scanning QR codes with the camera or from images
-- `portal` – `PyGObject` for native file dialogs through xdg-desktop-portal
 
 Run from a source checkout without installing:
 

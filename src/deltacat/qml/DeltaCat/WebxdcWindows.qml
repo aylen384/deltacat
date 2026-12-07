@@ -263,11 +263,17 @@ Item {
                     if (k !== appWindow.key)
                         return
                     appWindow.importRequestId = requestId
-                    const exts = (filters.extensions || []).map(e => "*" + (e.startsWith(".") ? e : "." + e))
-                    importDialog.nameFilters = exts.length ? [qsTr("Files (%1)").arg(exts.join(" ")), qsTr("All files (*)")] : []
+                    const types = (filters.extensions || []).map(e => e.startsWith(".") ? e : "." + e).concat(filters.mimeTypes || [])
+                    importDialog.nameFilters = appWindow.fileFilters(types)
                     importDialog.multiple = !!filters.multiple
                     importDialog.open()
                 }
+            }
+
+            // ["Files (*.png …)", "All files (*)"] for HTML accept / webxdc filter entries.
+            function fileFilters(types) {
+                const globs = importDialog.patterns(types)
+                return globs.length ? [qsTr("Files (%1)").arg(globs.join(" ")), qsTr("All files (*)")] : []
             }
 
             WebChannel {
@@ -279,6 +285,26 @@ Item {
                 title: qsTr("Import files into %1").arg(appWindow.appName)
                 onAccepted: urls => Backend.webxdc.filesChosen(appWindow.key, appWindow.importRequestId, urls)
                 onRejected: Backend.webxdc.filesChosen(appWindow.key, appWindow.importRequestId, [])
+            }
+
+            // <input type="file"> in the app (instead of QtWebEngine's built-in Quick dialog).
+            property var fileRequest: null
+
+            NFileDialog {
+                id: inputDialog
+                title: appWindow.appName
+                onAccepted: urls => {
+                    const r = appWindow.fileRequest
+                    appWindow.fileRequest = null
+                    if (r)
+                        r.dialogAccept(urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, ""))))
+                }
+                onRejected: {
+                    const r = appWindow.fileRequest
+                    appWindow.fileRequest = null
+                    if (r)
+                        r.dialogReject()
+                }
             }
 
             ColumnLayout {
@@ -371,6 +397,19 @@ Item {
                     }
 
                     onPermissionRequested: permission => permission.deny()
+
+                    onFileDialogRequested: request => {
+                        request.accepted = true
+                        if (appWindow.fileRequest)
+                            appWindow.fileRequest.dialogReject()
+                        appWindow.fileRequest = request
+                        inputDialog.multiple = request.mode === FileDialogRequest.FileModeOpenMultiple
+                        inputDialog.selectFolder = request.mode === FileDialogRequest.FileModeUploadFolder
+                        inputDialog.saveMode = request.mode === FileDialogRequest.FileModeSave
+                        inputDialog.currentName = request.defaultFileName
+                        inputDialog.nameFilters = appWindow.fileFilters(request.acceptedMimeTypes)
+                        inputDialog.open()
+                    }
 
                     onFullScreenRequested: request => {
                         request.accept()

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from .links import is_link
 from .avatars import circle_image
 from .backend import Backend
-from .portal import PortalFileDialog
+from .filedialog import NativeFileDialog
 from .qr import QrScanner
 from .qrimage import QrProvider
 from .tray import Tray
@@ -157,7 +157,7 @@ def main():
     os.makedirs(accounts_dir, exist_ok=True)
     backend = Backend(accounts_dir)
 
-    qmlRegisterType(PortalFileDialog, "DeltaCat.Native", 1, 0, "PortalFileDialog")
+    qmlRegisterType(NativeFileDialog, "DeltaCat.Native", 1, 0, "NativeFileDialog")
     qmlRegisterType(QrScanner, "DeltaCat.Native", 1, 0, "QrScanner")
     engine = QQmlApplicationEngine()
     engine.addImageProvider("avatar", AvatarProvider())

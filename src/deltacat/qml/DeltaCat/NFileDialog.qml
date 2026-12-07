@@ -1,9 +1,7 @@
 import QtQuick
-import QtQuick.Dialogs
 import DeltaCat.Native
 
-// File dialog that uses the desktop's native chooser through xdg-desktop-portal,
-// falling back to Qt's own dialog when no portal is available.
+// File dialog using Qt's file chooser (QFileDialog, see filedialog.py).
 Item {
     id: root
 
@@ -23,11 +21,16 @@ Item {
     signal rejected
 
     function open() {
-        portal.open()
+        dialog.open()
     }
 
-    PortalFileDialog {
-        id: portal
+    // Glob patterns for ".ext", "type/subtype" and "type/*" entries.
+    function patterns(types) {
+        return dialog.patterns(types)
+    }
+
+    NativeFileDialog {
+        id: dialog
         title: root.title
         acceptLabel: root.acceptLabel
         multiple: root.multiple
@@ -36,30 +39,6 @@ Item {
         currentName: root.currentName
         nameFilters: root.nameFilters
         onAccepted: urls => root.accepted(urls)
-        onRejected: root.rejected()
-        onFailed: {
-            if (root.selectFolder) {
-                folderFallback.open()
-                return
-            }
-            fallback.selectedFile = root.saveMode && root.currentName ? fallback.currentFolder + "/" + root.currentName : ""
-            fallback.open()
-        }
-    }
-
-    FileDialog {
-        id: fallback
-        title: root.title
-        nameFilters: root.nameFilters
-        fileMode: root.saveMode ? FileDialog.SaveFile : root.multiple ? FileDialog.OpenFiles : FileDialog.OpenFile
-        onAccepted: root.accepted(root.saveMode || !root.multiple ? [selectedFile.toString()] : selectedFiles.map(f => f.toString()))
-        onRejected: root.rejected()
-    }
-
-    FolderDialog {
-        id: folderFallback
-        title: root.title
-        onAccepted: root.accepted([selectedFolder.toString()])
         onRejected: root.rejected()
     }
 }

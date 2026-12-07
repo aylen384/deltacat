@@ -28,9 +28,7 @@ dependencies = [
 [project.optional-dependencies]
 # QR code scanning with the camera or from images.
 qr = ["zxing-cpp>=2.2", "numpy"]
-# Native file dialogs through xdg-desktop-portal.
-portal = ["PyGObject"]
-all = ["deltacat[qr,portal]"]
+all = ["deltacat[qr]"]
 
 [project.gui-scripts]
 deltacat = "deltacat.main:main"
