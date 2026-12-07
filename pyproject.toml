@@ -39,7 +39,7 @@ deltacat = "deltacat.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-deltacat = ["qml/*.qml", "qml/DeltaCat/*.qml", "qml/DeltaCat/qmldir", "qml/DeltaCat/*.svg", "call/*.html", "xdc/*.js"]
+deltacat = ["qml/*.qml", "qml/DeltaCat/*.qml", "qml/DeltaCat/qmldir", "qml/DeltaCat/*.svg", "call/*.html", "xdc/*.js", "icons/*.svg"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["data/deltacat.desktop"]

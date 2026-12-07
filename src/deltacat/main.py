@@ -21,10 +21,10 @@ from .qrimage import QrProvider
 from .tray import Tray
 from .webxdc import register_scheme as register_webxdc_scheme
 from .webxdc import set_color_scheme as set_webxdc_color_scheme
-from .icons import ICON_OFFSETS, ICONS
 from .instance import InstanceServer, forward_to_running
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ICON_DIR = os.path.join(HERE, "icons")
 DEFAULT_ACCOUNTS_DIR = os.path.join(
     os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "deltacat", "accounts"
 )
@@ -58,23 +58,30 @@ class IconProvider(QQuickImageProvider):
 
     def __init__(self):
         super().__init__(QQuickImageProvider.ImageType.Image)
+        self._renderers = {}
+
+    def _renderer(self, name):
+        r = self._renderers.get(name)
+        if r is None:
+            path = os.path.join(ICON_DIR, f"{name}.svg")
+            if not os.path.isfile(path):
+                path = os.path.join(ICON_DIR, "help.svg")
+            r = QSvgRenderer(path)
+            self._renderers[name] = r
+        return r
 
     def requestImage(self, id_, size, requested):
         name, _, color = unquote(id_).partition("/")
         color = QColor("#" + color.lstrip("#")) if color else QColor("white")
         w = requested.width() if requested.width() > 0 else 48
         h = requested.height() if requested.height() > 0 else w
-        dx, dy = ICON_OFFSETS.get(name, (0, 0))
-        svg = (
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-            f'<path transform="translate({dx} {dy})" fill="{color.name()}" fill-opacity="{color.alphaF():.3f}" '
-            f'd="{ICONS.get(name, ICONS["help"])}"/></svg>'
-        )
         img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
         img.fill(Qt.GlobalColor.transparent)
         painter = QPainter(img)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(0, 0, w, h))
+        self._renderer(name).render(painter, QRectF(0, 0, w, h))
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(img.rect(), color)
         painter.end()
         _set_size(size, w, h)
         return img
