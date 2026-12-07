@@ -13,6 +13,7 @@ Item {
     required property string text
     required property string plainText
     required property bool emojiOnly
+    required property int senderId
     required property string senderName
     required property string senderColor
     required property string senderAvatar
@@ -57,6 +58,13 @@ Item {
     readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
     readonly property int metaWidth: 76
+    // Real contacts (and yourself) have info; core's special contacts don't.
+    readonly property bool senderHasInfo: senderId === 1 || senderId > 9
+
+    function openSender() {
+        if (senderHasInfo && timeline)
+            timeline.openUserInfo(senderId)
+    }
 
     width: ListView.view ? ListView.view.width : 400
     height: column.implicitHeight
@@ -188,6 +196,16 @@ Item {
                     url: root.senderAvatar
                     name: root.senderName
                     avatarColor: root.senderColor
+
+                    HoverHandler {
+                        enabled: root.senderHasInfo
+                        cursorShape: Qt.PointingHandCursor
+                    }
+
+                    TapHandler {
+                        enabled: root.senderHasInfo
+                        onTapped: root.openSender()
+                    }
                 }
             }
 
@@ -202,12 +220,31 @@ Item {
                     Layout.fillWidth: true
                     active: root.showHeader
                     visible: active
-                    sourceComponent: Text {
-                        text: root.senderName
-                        color: root.senderColor
-                        font.pointSize: Theme.fs(14)
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+                    sourceComponent: Item {
+                        implicitHeight: senderText.implicitHeight
+
+                        Text {
+                            id: senderText
+                            // Only the name itself is clickable, not the rest of the line.
+                            width: Math.min(implicitWidth, parent.width)
+                            text: root.senderName
+                            color: root.senderColor
+                            font.pointSize: Theme.fs(14)
+                            font.weight: Font.DemiBold
+                            font.underline: senderHover.hovered
+                            elide: Text.ElideRight
+
+                            HoverHandler {
+                                id: senderHover
+                                enabled: root.senderHasInfo
+                                cursorShape: Qt.PointingHandCursor
+                            }
+
+                            TapHandler {
+                                enabled: root.senderHasInfo
+                                onTapped: root.openSender()
+                            }
+                        }
                     }
                 }
 

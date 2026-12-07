@@ -309,6 +309,12 @@ class Settings(QObject):
 
     notificationsEnabled = Property(bool, _get_notifications, notify=changed)
 
+    def _get_mentions(self):
+        return self._qsettings.value("notifications/mentions", True, type=bool)
+
+    # Replies and reactions to your messages (and app notifications) in muted groups.
+    mentionNotifications = Property(bool, _get_mentions, notify=changed)
+
     def _sound(self, key):
         return self._qsettings.value(f"sounds/{key}", True, type=bool)
 
@@ -347,6 +353,11 @@ class Settings(QObject):
     @Slot(bool)
     def setNotificationsEnabled(self, on):
         self._qsettings.setValue("notifications/enabled", on)
+        self.reload()
+
+    @Slot(bool)
+    def setMentionNotifications(self, on):
+        self._qsettings.setValue("notifications/mentions", on)
         self.reload()
 
     # ------------------------------------------------------------------ relays

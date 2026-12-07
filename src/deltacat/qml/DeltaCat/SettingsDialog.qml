@@ -687,9 +687,16 @@ Popup {
                 Page {
                     SwitchRow {
                         title: qsTr("Desktop notifications")
-                        description: qsTr("Show a notification for new messages while the chat isn't open. Muted chats never notify.")
+                        description: qsTr("Show a notification for new messages while the chat isn't open. Muted chats only notify about mentions (see below).")
                         checked: !!dialog.v.notifications
                         onToggled: on => dialog.s.setNotificationsEnabled(on)
+                    }
+
+                    SwitchRow {
+                        title: qsTr("Mentions in muted groups")
+                        description: qsTr("Notify about replies and reactions to your messages and about app notifications for you, even in muted groups.")
+                        checked: !!dialog.v.mentions
+                        onToggled: on => dialog.s.setMentionNotifications(on)
                     }
 
                     SectionHeader {
@@ -698,7 +705,7 @@ Popup {
 
                     SwitchRow {
                         title: qsTr("Message sound")
-                        description: qsTr("Play a sound for new messages while the chat isn't open. Muted chats stay silent.")
+                        description: qsTr("Play a sound for new messages while the chat isn't open. Muted chats only play it for mentions.")
                         checked: !!dialog.v.messageSound
                         onToggled: on => dialog.s.setSound("message", on)
                     }

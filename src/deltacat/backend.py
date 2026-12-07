@@ -37,6 +37,7 @@ from .util import (
 PAGE_SIZE = 150
 SELF_ID = 1
 ARCHIVED_ONLY = 0x01
+MULTI_USER_CHATS = ("Group", "OutBroadcast", "InBroadcast", "Mailinglist")
 STATE_NAMES = {18: "pending", 20: "pending", 24: "failed", 26: "delivered", 28: "read"}
 LINK_COLOR = "#38a3d8"
 # Tabs of the "Apps & media" dialog and the message types they show (up to three).
@@ -306,6 +307,8 @@ class Backend(QObject):
             self._mark("accounts")
         if kind == "IncomingMsg":
             self._notify(acc, chat_id, ev.get("msgId"))
+        if kind == "IncomingReaction":
+            self._notify_reaction(acc, ev)
         if kind in ("IncomingCall", "IncomingCallAccepted", "OutgoingCallAccepted", "CallEnded"):
             self._calls.on_event(acc, kind, ev)
             # Call messages show the call state, which these events change.
@@ -418,22 +421,42 @@ class Backend(QObject):
             silent=True,
         )
 
+    def stays_silent(self, chat, mention):
+        """Whether `chat` is muted for a notification. Mentions (replies and reactions to
+        your messages, app notifications for you) still notify in muted groups, unless
+        turned off in the settings - like in the other Delta Chat apps."""
+        if not chat.get("isMuted"):
+            return False
+        return not (mention and self._settings.mentionNotifications and chat.get("chatType") in MULTI_USER_CHATS)
+
+    def _in_front(self, acc, chat_id):
+        """Any DeltaCat window in front (the main window or an app window) and this chat open."""
+        in_front = self._window_active or QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive
+        return in_front and acc == self._acc and chat_id == self._chat
+
+    def _quotes_self(self, acc, m):
+        quote = m.get("quote") or {}
+        if quote.get("kind") != "WithMessage" or not quote.get("messageId"):
+            return False
+        try:
+            return self._rpc.get_message(acc, quote["messageId"]).get("fromId") == SELF_ID
+        except Exception:
+            return False
+
     def _notify(self, acc, chat_id, msg_id):
         notify = self._settings.notificationsEnabled
         sound = self._settings.messageSound
         if not msg_id or not (notify or sound):
             return
-        # Any DeltaCat window in front (the main window or an app window) and this chat
-        # open: no notification.
-        in_front = self._window_active or QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive
-        if in_front and acc == self._acc and chat_id == self._chat:
+        if self._in_front(acc, chat_id):
             return
         try:
             chat = self._rpc.get_basic_chat_info(acc, chat_id)
-            if chat.get("isMuted"):
-                return
+            m = self._rpc.get_message(acc, msg_id)
             # Calls get their own notification (see notify_call), which is closed again.
-            if self._rpc.get_message(acc, msg_id).get("viewType") == "Call":
+            if m.get("viewType") == "Call":
+                return
+            if self.stays_silent(chat, bool(chat.get("isMuted")) and self._quotes_self(acc, m)):
                 return
             if not notify:
                 sounds.play_message()
@@ -444,10 +467,38 @@ class Backend(QObject):
         body = info.get("summaryText") or ""
         if info.get("summaryPrefix"):
             body = f"{info['summaryPrefix']}: {body}"
-        title = info.get("chatName") or "New message"
+        self._show_notification(info.get("chatName") or "New message", body, info.get("chatProfileImage"), chat, sound)
+
+    def _notify_reaction(self, acc, ev):
+        """Core only reports reactions to your own messages."""
+        notify = self._settings.notificationsEnabled
+        sound = self._settings.messageSound
+        msg_id = ev.get("msgId")
+        if not msg_id or not ev.get("reaction") or not (notify or sound):
+            return
+        try:
+            m = self._rpc.get_message(acc, msg_id)
+            chat_id = ev.get("chatId") or m.get("chatId")
+            if self._in_front(acc, chat_id):
+                return
+            chat = self._rpc.get_basic_chat_info(acc, chat_id)
+            if self.stays_silent(chat, True):
+                return
+            if not notify:
+                sounds.play_message()
+                return
+            contact = self._rpc.get_contact(acc, ev.get("contactId"))
+            info = self._rpc.get_message_notification_info(acc, msg_id)
+        except Exception:
+            return
+        who = contact.get("displayName") or ""
+        body = f"{who} reacted {ev['reaction']} to “{info.get('summaryText') or ''}”"
+        self._show_notification(chat.get("name") or "New reaction", body, chat.get("profileImage"), chat, sound)
+
+    def _show_notification(self, title, body, image, chat, sound):
         try:
             # Round chat avatar (or colored initial), like in the chat list.
-            icon = avatar_file(info.get("chatProfileImage") or "", title, chat.get("color"))
+            icon = avatar_file(image or "", title, chat.get("color"))
         except Exception:
             logging.exception("could not create notification icon")
             icon = ""
@@ -1041,7 +1092,7 @@ class Backend(QObject):
         else:
             sender_name = f"~{override}" if override else sender.get("displayName", "")
         chat_name = chat.get("name", "")
-        is_multi = chat.get("chatType") in ("Group", "OutBroadcast", "InBroadcast", "Mailinglist")
+        is_multi = chat.get("chatType") in MULTI_USER_CHATS
         # Who posted it, and where: for the "all chats" view (groups, or own messages).
         if is_multi:
             posted_where = f"{sender_name} in {chat_name}"
@@ -1602,6 +1653,7 @@ class Backend(QObject):
         method = self._rpc.block_contact if blocked else self._rpc.unblock_contact
         self._call(method, self._acc, contact_id)
         self._mark("chats", "chatinfo")
+        self._settings.reloadBlocked()
 
     @Slot(int, result=str)
     def contactEncryptionInfo(self, contact_id):

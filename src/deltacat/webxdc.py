@@ -706,7 +706,8 @@ class Webxdc(QObject):
         rpc = self._rpc
         try:
             chat = rpc.get_basic_chat_info(acc, ev.get("chatId"))
-            if chat.get("isMuted"):
+            # Addressed to you: a mention, which also notifies in muted groups.
+            if backend.stays_silent(chat, True):
                 return
             m = rpc.get_message(acc, msg_id)
             info = rpc.get_webxdc_info(acc, msg_id)
