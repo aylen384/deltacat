@@ -258,6 +258,11 @@ ApplicationWindow {
             win.raiseWindow()
             quickSwitcher.pick(qsTr("Forward to…"), chatId => Backend.forwardMessage(msgId, chatId))
         }
+        // Share a contact: pick the chat to send it to.
+        function onShareContactRequested(contactId) {
+            win.raiseWindow()
+            quickSwitcher.pick(qsTr("Share contact with…"), chatId => Backend.shareContact(contactId, chatId))
+        }
     }
 
     // Loaded on first use: QtMultimedia (camera) is only initialized when needed.

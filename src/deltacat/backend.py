@@ -1,6 +1,7 @@
 import logging
 import os
 import shutil
+import tempfile
 import threading
 import unicodedata
 
@@ -169,6 +170,8 @@ class Backend(QObject):
     messageRequested = Signal(int, int)
     # Asks the main window to pick the chat to forward `msgId` to.
     forwardRequested = Signal(int)
+    # Asks the main window to pick the chat to share the contact `contactId` with.
+    shareContactRequested = Signal(int)
 
     def __init__(self, accounts_dir, parent=None):
         super().__init__(parent)
@@ -1749,6 +1752,29 @@ class Backend(QObject):
             return
         self._load_chats()
         self.openChat(chat)
+
+    @Slot(int)
+    def requestShareContact(self, contact_id):
+        self.shareContactRequested.emit(contact_id)
+
+    @Slot(int, int)
+    def shareContact(self, contact_id, chat_id):
+        """Send a contact (as vCard, with their key) to `chat_id` and open that chat."""
+        acc = self._acc
+        try:
+            vcard = self._rpc.make_vcard(acc, [contact_id])
+            name = self._contact_name(contact_id) or "contact"
+            name = "".join("_" if c in '/\\:*?"<>|' or ord(c) < 32 else c for c in name).strip() or "contact"
+            # Core copies the file into the profile, so it can go right after sending.
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, f"{name}.vcf")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(vcard)
+                self._rpc.send_msg(acc, chat_id, {"file": path, "filename": f"{name}.vcf", "viewtype": "Vcard"})
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return
+        self.openChat(chat_id)
 
     @Slot(int, str)
     def renameContact(self, contact_id, name):

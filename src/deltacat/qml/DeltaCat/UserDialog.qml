@@ -241,6 +241,16 @@ Popup {
             }
 
             NButton {
+                text: qsTr("Share")
+                primary: false
+                onClicked: {
+                    const id = dialog.contactId
+                    dialog.close()
+                    Backend.requestShareContact(id)
+                }
+            }
+
+            NButton {
                 text: qsTr("Encryption")
                 primary: false
                 onClicked: dialog.textRequested(qsTr("Encryption info"), Backend.contactEncryptionInfo(dialog.contactId))
