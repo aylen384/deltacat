@@ -133,7 +133,7 @@ Rectangle {
 
         Image {
             anchors.horizontalCenter: parent.horizontalCenter
-            source: "logo.svg"
+            source: "deltacat.svg"
             width: 128
             height: 128
             sourceSize: Qt.size(256, 256)

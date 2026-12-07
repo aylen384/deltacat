@@ -8,7 +8,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOGO = os.path.join(HERE, "qml", "DeltaCat", "logo.svg")
+LOGO = os.path.join(HERE, "qml", "DeltaCat", "deltacat.svg")
 
 
 def _icon(unread):

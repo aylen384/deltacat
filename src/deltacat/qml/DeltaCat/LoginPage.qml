@@ -95,7 +95,7 @@ Rectangle {
 
             Image {
                 Layout.alignment: Qt.AlignHCenter
-                source: "logo.svg"
+                source: "deltacat.svg"
                 Layout.preferredWidth: 88
                 Layout.preferredHeight: 88
                 sourceSize: Qt.size(176, 176)

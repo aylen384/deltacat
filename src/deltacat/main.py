@@ -135,7 +135,7 @@ def main():
     data_dirs += os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
     if any(os.path.exists(os.path.join(d, "applications", "deltacat.desktop")) for d in data_dirs):
         app.setDesktopFileName("deltacat")
-    app.setWindowIcon(QIcon(os.path.join(HERE, "qml", "DeltaCat", "logo.svg")))
+    app.setWindowIcon(QIcon(os.path.join(HERE, "qml", "DeltaCat", "deltacat.svg")))
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     # Let the Python interpreter run regularly so Ctrl+C is handled.
     sigint_timer = QTimer(interval=250)

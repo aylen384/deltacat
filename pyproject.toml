@@ -43,5 +43,5 @@ deltacat = ["qml/*.qml", "qml/DeltaCat/*.qml", "qml/DeltaCat/qmldir", "qml/Delta
 
 [tool.setuptools.data-files]
 "share/applications" = ["data/deltacat.desktop"]
-"share/icons/hicolor/scalable/apps" = ["data/deltacat.svg"]
+"share/icons/hicolor/scalable/apps" = ["src/deltacat/qml/DeltaCat/deltacat.svg"]
 "share/metainfo" = ["data/chat.deltacat.DeltaCat.metainfo.xml"]
