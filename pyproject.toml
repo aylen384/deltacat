@@ -23,12 +23,10 @@ dependencies = [
     "deltachat-rpc-client>=2.0",
     # Provides the deltachat-rpc-server binary.
     "deltachat-rpc-server>=2.0",
+    # QR code scanning with the camera or from images.
+    "zxing-cpp>=2.2",
+    "numpy",
 ]
-
-[project.optional-dependencies]
-# QR code scanning with the camera or from images.
-qr = ["zxing-cpp>=2.2", "numpy"]
-all = ["deltacat[qr]"]
 
 [project.gui-scripts]
 deltacat = "deltacat.main:main"
