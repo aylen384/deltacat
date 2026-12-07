@@ -10,6 +10,14 @@ Popup {
     property var details: ({})
     property bool developer: false
 
+    signal userRequested(int contactId)
+
+    // Real contacts (and yourself) have info; core's special contacts (info messages,
+    // device chat) don't.
+    function hasInfo(contactId) {
+        return contactId === 1 || contactId > 9
+    }
+
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(520, parent.width - 32)
@@ -126,22 +134,14 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
 
-            RowLayout {
-                spacing: Theme.paddingMedium
-
-                Avatar {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    url: dialog.details.senderAvatar || ""
-                    name: dialog.details.senderName || ""
-                    avatarColor: dialog.details.senderColor || Theme.highlight
-                }
-
-                Text {
-                    text: dialog.details.senderName || ""
-                    color: dialog.details.senderColor || Theme.text
-                    font.weight: Font.DemiBold
-                }
+            ContactRow {
+                Layout.fillWidth: true
+                enabled: dialog.hasInfo(dialog.details.senderId || 0)
+                avatar: dialog.details.senderAvatar || ""
+                name: dialog.details.senderName || ""
+                avatarColor: dialog.details.senderColor || Theme.highlight
+                nameColor: dialog.details.senderColor || Theme.text
+                onClicked: dialog.userRequested(dialog.details.senderId)
             }
 
             InfoRow {
@@ -205,41 +205,15 @@ Popup {
                     flickable: readList
                 }
 
-                delegate: RowLayout {
+                delegate: ContactRow {
                     required property var modelData
 
-                    width: ListView.view.width
-                    height: 48
-                    spacing: Theme.paddingMedium
-
-                    Avatar {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        url: modelData.avatar
-                        name: modelData.name
-                        avatarColor: modelData.color
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.name
-                            color: Theme.text
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.time
-                            color: Theme.buttonText
-                            font.pointSize: Theme.fs(12)
-                            elide: Text.ElideRight
-                        }
-                    }
+                    enabled: dialog.hasInfo(modelData.contactId)
+                    avatar: modelData.avatar
+                    name: modelData.name
+                    avatarColor: modelData.color
+                    suffix: modelData.time
+                    onClicked: dialog.userRequested(modelData.contactId)
                 }
             }
         }

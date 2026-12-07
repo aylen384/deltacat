@@ -409,6 +409,7 @@ Rectangle {
 
     MessageInfoDialog {
         id: messageInfoDialog
+        onUserRequested: contactId => userDialog.show(contactId)
     }
 
     UserDialog {

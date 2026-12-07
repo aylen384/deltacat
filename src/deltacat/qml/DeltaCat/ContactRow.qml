@@ -10,6 +10,7 @@ Item {
     property string avatar
     property string name
     property color avatarColor: Theme.highlight
+    property color nameColor: Theme.text
     property string suffix
     default property alias trailing: trailingRow.data
 
@@ -51,7 +52,7 @@ Item {
         Text {
             Layout.fillWidth: true
             text: row.name
-            color: Theme.text
+            color: row.nameColor
             font.weight: Font.DemiBold
             font.pointSize: Theme.fontSize
             elide: Text.ElideRight

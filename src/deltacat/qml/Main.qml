@@ -216,6 +216,7 @@ ApplicationWindow {
 
     SettingsDialog {
         id: settingsDialog
+        onUserRequested: contactId => timelineView.openUserInfo(contactId)
     }
 
     // Call window; loaded by URL so QtWebEngine is only needed while calling.

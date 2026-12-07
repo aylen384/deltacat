@@ -1356,6 +1356,7 @@ class Backend(QObject):
             c = contacts.get(str(r["contactId"])) or contacts.get(r["contactId"]) or {}
             read_by.append(
                 {
+                    "contactId": r["contactId"],
                     "name": c.get("displayName", ""),
                     "address": c.get("address", ""),
                     "avatar": c.get("profileImage") or "",
@@ -1367,6 +1368,7 @@ class Backend(QObject):
         return {
             "msgId": msg_id,
             "outgoing": outgoing,
+            "senderId": m.get("fromId") or 0,
             "senderName": sender_name,
             "senderAvatar": sender_avatar,
             "senderColor": sender.get("color") or LINK_COLOR,
