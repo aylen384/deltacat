@@ -99,6 +99,7 @@ class Settings(QObject):
     changed = Signal()
     connectivityChanged = Signal()
     transportsChanged = Signal()
+    blockedChanged = Signal()
     storageChanged = Signal()
     jobChanged = Signal()
     secondDeviceChanged = Signal()
@@ -110,6 +111,7 @@ class Settings(QObject):
         self._values = {}
         self._connectivity_html = ""
         self._transports = []
+        self._blocked = []
         self._storage = {}
         # Relay/backup jobs: {"kind": "relay"|"backup", "busy", "progress", "status", "error"}
         self._job = {}
@@ -158,6 +160,7 @@ class Settings(QObject):
                 "deleteDeviceAfter": int(get("delete_device_after") or 0),
                 "bccSelf": get("bcc_self") == "1",
                 "notifications": self.notificationsEnabled,
+                "mentions": self.mentionNotifications,
                 "messageSound": self.messageSound,
                 "incomingCallSound": self.incomingCallSound,
                 "outgoingCallSound": self.outgoingCallSound,
@@ -167,6 +170,20 @@ class Settings(QObject):
         self.changed.emit()
         self.reloadTransports()
         self.reloadConnectivity()
+        self.reloadBlocked()
+
+    @Slot()
+    def reloadBlocked(self):
+        try:
+            self._blocked = [self._backend._contact_item(c) for c in self._rpc.get_blocked_contacts(self._acc)]
+        except Exception:
+            self._blocked = []
+        self._blocked.sort(key=lambda it: it["name"].lower())
+        self.blockedChanged.emit()
+
+    @Slot(int)
+    def unblock(self, contact_id):
+        self._backend.setContactBlocked(contact_id, False)
 
     @Slot()
     def reloadTransports(self):
@@ -227,6 +244,8 @@ class Settings(QObject):
         """Core events for the current profile, forwarded by Backend."""
         if kind == "ConnectivityChanged":
             self.reloadConnectivity()
+        elif kind == "ContactsChanged":
+            self.reloadBlocked()
         elif kind in ("TransportsModified", "ConfigSynced"):
             self.reloadTransports()
             if kind == "ConfigSynced":
@@ -250,6 +269,7 @@ class Settings(QObject):
     values = Property("QVariantMap", lambda s: s._values, notify=changed)
     connectivityHtml = Property(str, lambda s: s._connectivity_html, notify=connectivityChanged)
     transports = Property("QVariantList", lambda s: s._transports, notify=transportsChanged)
+    blocked = Property("QVariantList", lambda s: s._blocked, notify=blockedChanged)
     storage = Property("QVariantMap", lambda s: s._storage, notify=storageChanged)
     job = Property("QVariantMap", lambda s: s._job, notify=jobChanged)
     secondDevice = Property("QVariantMap", lambda s: s._second, notify=secondDeviceChanged)

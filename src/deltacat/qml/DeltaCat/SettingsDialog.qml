@@ -12,6 +12,8 @@ Popup {
     readonly property var sd: s.secondDevice
     property int section: 0
 
+    signal userRequested(int contactId)
+
     readonly property var sections: [
         { title: qsTr("Profile"), icon: "person" },
         { title: qsTr("Chats and media"), icon: "chat" },
@@ -589,6 +591,37 @@ Popup {
                         description: qsTr("Tell others when you have read their messages. If you turn this off, you won't see their read receipts either.")
                         checked: !!dialog.v.readReceipts
                         onToggled: on => dialog.s.setReadReceipts(on)
+                    }
+
+                    SectionHeader {
+                        text: qsTr("Blocked contacts")
+                    }
+
+                    Hint {
+                        text: dialog.s.blocked.length > 0 ? qsTr("You don't receive messages from blocked contacts. Click a contact for details.") : qsTr("You haven't blocked anybody.")
+                    }
+
+                    Repeater {
+                        model: dialog.s.blocked
+
+                        delegate: ContactRow {
+                            id: blockedRow
+
+                            required property var modelData
+
+                            Layout.fillWidth: true
+                            avatar: modelData.avatar
+                            name: modelData.name
+                            avatarColor: modelData.color
+                            suffix: modelData.address !== modelData.name ? modelData.address : ""
+                            onClicked: dialog.userRequested(modelData.contactId)
+
+                            NButton {
+                                text: qsTr("Unblock")
+                                primary: false
+                                onClicked: dialog.s.unblock(blockedRow.modelData.contactId)
+                            }
+                        }
                     }
 
                     SectionHeader {
