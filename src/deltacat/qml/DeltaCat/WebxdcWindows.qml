@@ -340,7 +340,7 @@ Item {
                     settings.fullScreenSupportEnabled: true
                     settings.focusOnNavigationEnabled: true
 
-                    // Only the app's own pages; Delta Chat links and mailto: are handed to the app.
+                    // Only the app's own pages; clicked links go to Backend.webxdc.openLink().
                     onNavigationRequested: request => {
                         const u = String(request.url)
                         if (appWindow.sameApp(u) || (!request.isMainFrame && (u.startsWith("data:") || u.startsWith("blob:") || u === "about:blank" || u === "about:srcdoc"))) {

@@ -19,6 +19,7 @@ import weakref
 import zipfile
 
 from PySide6.QtCore import Property, QBuffer, QByteArray, QFile, QIODevice, QObject, QUrl, Signal, Slot, qVersion
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtQml import QQmlComponent
 
 from . import notifications
@@ -335,7 +336,8 @@ class Webxdc(QObject):
                 with open(path, "wb") as f:
                     f.write(data)
                 zipfile.ZipFile(path).close()
-                self._rpc.misc_set_draft(acc, chat_id, None, path, name, None, "Webxdc")
+                text, quote = self._draft_text(acc, chat_id)
+                self._rpc.misc_set_draft(acc, chat_id, text, path, name, quote, "Webxdc")
             except (OSError, zipfile.BadZipFile):
                 failed(ValueError(f"{name} is not a webxdc app"))
                 return
@@ -552,15 +554,13 @@ class Webxdc(QObject):
 
     @Slot(str)
     def openLink(self, url):
-        """Links clicked in an app: Delta Chat invite/contact links and mailto: only."""
+        """Links clicked in an app: Delta Chat invite/contact links are opened here; web
+        and mailto: links go to the browser / email client. Anything else is ignored."""
         lower = url.lower()
         if lower.startswith(("openpgp4fpr:", "https://i.delta.chat/")):
             self._backend.openUrl(url)
-        elif lower.startswith("mailto:"):
-            addr = QUrl(url).path()
-            error = self._backend.startChat(addr)
-            if error:
-                self._backend.notice.emit(error)
+        elif lower.startswith(("http://", "https://", "mailto:")):
+            QDesktopServices.openUrl(QUrl(url))
 
     def _leave_realtime(self, inst):
         if inst.realtime:
@@ -642,7 +642,8 @@ class Webxdc(QObject):
                 with open(path, "wb") as f:
                     f.write(file["bytes"])
                 view_type = view_type_for(name)
-            self._rpc.misc_set_draft(inst.acc, chat_id, share["text"] or None, path, name, None, view_type)
+            text, quote = self._draft_text(inst.acc, chat_id)
+            self._rpc.misc_set_draft(inst.acc, chat_id, share["text"] or text, path, name, quote, view_type)
         except Exception as e:
             self._backend.notice.emit(error_text(e))
             return
@@ -651,6 +652,19 @@ class Webxdc(QObject):
                 shutil.rmtree(tmp, ignore_errors=True)
         self._backend.openChat(chat_id)
         self._backend.reloadDraft()
+
+    def _draft_text(self, acc, chat_id):
+        """Text and quoted message of a chat's draft (incl. what is typed in the composer
+        right now), kept when an app puts something into the draft."""
+        backend = self._backend
+        if acc == backend._acc and chat_id == backend._chat:
+            backend.save_draft()
+        try:
+            draft = self._rpc.get_draft(acc, chat_id) or {}
+        except Exception:
+            logging.exception("loading the draft failed")
+            return None, None
+        return draft.get("text") or None, (draft.get("quote") or {}).get("messageId") or None
 
     @Slot(str)
     def shareCancelled(self, key):
