@@ -96,6 +96,25 @@ Rectangle {
         imageViewer.show(url, [{ file: url, postedBy: name, path: path, fileName: base + ext }], false, 0)
     }
 
+    // The shared audio player (null until something was played).
+    readonly property var audio: audioLoader.item
+
+    function toggleAudio(msgId, url) {
+        audioLoader.active = true
+        audioLoader.item.toggle(msgId, url)
+    }
+
+    function seekAudio(msgId, url, ms) {
+        audioLoader.active = true
+        audioLoader.item.seek(msgId, url, ms)
+    }
+
+    Loader {
+        id: audioLoader
+        active: false
+        source: "AudioPlayer.qml"
+    }
+
     function replyTo(msgId) {
         Backend.replyTo(msgId)
         composer.focusInput()
@@ -130,6 +149,10 @@ Rectangle {
         target: Backend
         function onMessageRequested(chatId, msgId) {
             tl.showMessage(chatId, msgId)
+        }
+        function onChatChanged() {
+            if (tl.audio)
+                tl.audio.stop()
         }
     }
 

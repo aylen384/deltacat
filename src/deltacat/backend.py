@@ -16,6 +16,7 @@ from .links import is_link
 from .models import AccountsModel, ChatsModel, MessagesModel
 from .qrimage import qr_image_url
 from .settings import Settings
+from .durations import AudioDurations
 from .thumbnails import VideoThumbnails
 from .webxdc import Webxdc, icon_file, view_type_for
 from .util import (
@@ -200,6 +201,9 @@ class Backend(QObject):
         self._thumbnails = VideoThumbnails(self)
         # A new video thumbnail: show it in the chat and the media dialog.
         self._thumbnails.ready.connect(lambda *_: self._mark("messages", "media"))
+        # Audio lengths core doesn't know: show them once found out.
+        self._durations = AudioDurations(self)
+        self._durations.ready.connect(lambda *_: self._mark("messages"))
 
         self._dirty = set()
         self._flush_timer = QTimer(self, singleShot=True, interval=40)
@@ -771,6 +775,8 @@ class Backend(QObject):
                     "file": QUrl.fromLocalFile(file).toString() if file else "",
                     "fileName": m.get("fileName") or "",
                     "fileSize": human_size(m.get("fileBytes")),
+                    "duration": m.get("duration")
+                    or (self._durations.get(file) if view_type in ("Audio", "Voice") else 0),
                     "imgWidth": m.get("dimensionsWidth") or thumb_w,
                     "imgHeight": m.get("dimensionsHeight") or thumb_h,
                     "thumbnail": QUrl.fromLocalFile(thumb).toString() if thumb else "",

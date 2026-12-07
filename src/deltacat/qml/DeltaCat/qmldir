@@ -37,3 +37,4 @@ EmailLoginForm 1.0 EmailLoginForm.qml
 PasswordField 1.0 PasswordField.qml
 ChatSearchBar 1.0 ChatSearchBar.qml
 MediaDialog 1.0 MediaDialog.qml
+SeekBar 1.0 SeekBar.qml

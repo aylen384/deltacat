@@ -26,6 +26,7 @@ Item {
     required property string file
     required property string fileName
     required property string fileSize
+    required property int duration
     required property int imgWidth
     required property int imgHeight
     required property string thumbnail
@@ -55,7 +56,8 @@ Item {
     readonly property bool isWebxdc: viewType === "Webxdc" && file !== ""
     // A video with a thumbnail is shown like an image (without one, as a file).
     readonly property bool isVideoThumb: viewType === "Video" && file !== "" && thumbnail !== ""
-    readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && file !== ""
+    readonly property bool isAudio: (viewType === "Audio" || viewType === "Voice") && file !== ""
+    readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && !isAudio && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
     readonly property int metaWidth: 76
     // Real contacts (and yourself) have info; core's special contacts don't.
@@ -288,6 +290,13 @@ Item {
                     active: root.isFile
                     visible: active
                     sourceComponent: fileComponent
+                }
+
+                Loader {
+                    Layout.preferredWidth: Math.min(content.width, 340)
+                    active: root.isAudio
+                    visible: active
+                    sourceComponent: audioComponent
                 }
 
                 Loader {
@@ -619,6 +628,110 @@ Item {
             TapHandler {
                 // Videos play in the viewer (with the chat's other images and videos).
                 onTapped: root.viewType === "Video" ? root.timeline.openImage(root.file, undefined, root.msgId) : Qt.openUrlExternally(root.file)
+            }
+        }
+    }
+
+    Component {
+        id: audioComponent
+
+        Rectangle {
+            id: audioCard
+
+            // The timeline's player, while it has this message.
+            readonly property var player: root.timeline && root.timeline.audio && root.timeline.audio.msgId === root.msgId ? root.timeline.audio : null
+            readonly property bool playing: !!player && player.playing
+            readonly property real position: player ? player.position : 0
+            readonly property real length: player && player.duration > 0 ? player.duration : root.duration
+            readonly property bool failed: !!player && player.failed
+
+            function time(ms, round) {
+                const s = round ? Math.round(Math.max(0, ms) / 1000) : Math.floor(Math.max(0, ms) / 1000)
+                const m = Math.floor(s / 60)
+                return m + ":" + (s % 60 < 10 ? "0" : "") + s % 60
+            }
+
+            implicitHeight: 56
+            radius: 4
+            color: Theme.alternateBase
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 10
+
+                Rectangle {
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    radius: 20
+                    color: playHover.hovered ? Qt.lighter(Theme.highlight, 1.15) : Theme.highlight
+
+                    Icon {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        color: "white"
+                        iconName: audioCard.playing ? "pause" : "play"
+                    }
+
+                    HoverHandler {
+                        id: playHover
+                        cursorShape: Qt.PointingHandCursor
+                    }
+
+                    TapHandler {
+                        onTapped: root.timeline.toggleAudio(root.msgId, root.file)
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.viewType === "Voice" ? qsTr("Voice message") : root.fileName
+                            color: Theme.text
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideMiddle
+                        }
+
+                        Text {
+                            text: {
+                                // While playing (or paused part way): where it is; otherwise the length.
+                                if (audioCard.player && (audioCard.playing || audioCard.position > 0))
+                                    return audioCard.time(audioCard.position)
+                                return audioCard.length > 0 ? audioCard.time(audioCard.length, true) : ""
+                            }
+                            color: Theme.buttonText
+                            font.pointSize: Theme.fs(12)
+                            font.features: { "tnum": 1 }
+                        }
+                    }
+
+                    SeekBar {
+                        Layout.fillWidth: true
+                        visible: !audioCard.failed
+                        from: 0
+                        to: Math.max(1, audioCard.length)
+                        value: audioCard.position
+                        enabled: audioCard.length > 0
+                        onMoved: root.timeline.seekAudio(root.msgId, root.file, value)
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: audioCard.failed
+                        text: audioCard.failed ? qsTr("Can't be played here (%1)").arg(audioCard.player.errorString || qsTr("unknown format")) : ""
+                        color: Theme.red
+                        font.pointSize: Theme.fs(12)
+                        elide: Text.ElideRight
+                    }
+                }
             }
         }
     }

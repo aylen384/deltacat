@@ -136,18 +136,18 @@ Item {
             }
         }
 
-        Slider {
+        SeekBar {
             id: seekBar
             anchors.left: left.right
             anchors.right: mute.left
             anchors.leftMargin: 12
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
+            trackColor: Qt.rgba(1, 1, 1, 0.35)
             from: 0
             to: Math.max(1, player.duration)
             value: player.position
             enabled: player.seekable
-            focusPolicy: Qt.NoFocus
             onMoved: player.setPosition(value)
         }
 

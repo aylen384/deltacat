@@ -134,6 +134,7 @@ class MessagesModel(SyncListModel):
         "file",
         "fileName",
         "fileSize",
+        "duration",
         "imgWidth",
         "imgHeight",
         "thumbnail",
