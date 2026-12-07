@@ -27,6 +27,7 @@ Item {
     required property string fileSize
     required property int imgWidth
     required property int imgHeight
+    required property string thumbnail
     required property string quoteText
     required property string quoteSender
     required property string quoteColor
@@ -51,7 +52,9 @@ Item {
     readonly property bool isCall: viewType === "Call"
     readonly property bool isImage: (viewType === "Image" || viewType === "Gif" || viewType === "Sticker") && file !== ""
     readonly property bool isWebxdc: viewType === "Webxdc" && file !== ""
-    readonly property bool isFile: !isImage && !isCall && !isWebxdc && file !== ""
+    // A video with a thumbnail is shown like an image (without one, as a file).
+    readonly property bool isVideoThumb: viewType === "Video" && file !== "" && thumbnail !== ""
+    readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
     readonly property int metaWidth: 76
 
@@ -238,9 +241,9 @@ Item {
 
                     Layout.preferredWidth: Math.round(w0 * fit)
                     Layout.preferredHeight: Math.round(h0 * fit)
-                    active: root.isImage
+                    active: root.isImage || root.isVideoThumb
                     visible: active
-                    sourceComponent: root.viewType === "Gif" ? gifComponent : imageComponent
+                    sourceComponent: root.isVideoThumb ? videoComponent : root.viewType === "Gif" ? gifComponent : imageComponent
                 }
 
                 Loader {
@@ -473,6 +476,43 @@ Item {
     }
 
     Component {
+        id: videoComponent
+
+        Image {
+            source: root.thumbnail
+            asynchronous: true
+            fillMode: Image.PreserveAspectFit
+            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
+            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 52
+                height: 52
+                radius: 26
+                color: Qt.rgba(0, 0, 0, videoHover.hovered ? 0.7 : 0.5)
+
+                Icon {
+                    anchors.centerIn: parent
+                    width: 32
+                    height: 32
+                    color: "white"
+                    iconName: "play"
+                }
+            }
+
+            HoverHandler {
+                id: videoHover
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                onTapped: root.timeline.openImage(root.file, undefined, root.msgId)
+            }
+        }
+    }
+
+    Component {
         id: fileComponent
 
         Rectangle {
@@ -502,7 +542,7 @@ Item {
                             case "Voice":
                                 return "audio"
                             case "Video":
-                                return "video"
+                                return "play"
                             case "Webxdc":
                                 return "apps"
                             case "Vcard":
@@ -540,7 +580,8 @@ Item {
             }
 
             TapHandler {
-                onTapped: Qt.openUrlExternally(root.file)
+                // Videos play in the viewer (with the chat's other images and videos).
+                onTapped: root.viewType === "Video" ? root.timeline.openImage(root.file, undefined, root.msgId) : Qt.openUrlExternally(root.file)
             }
         }
     }

@@ -4,6 +4,7 @@ import QtQuick.Controls
 // Full-window image viewer: wheel zooms around the cursor, drag (anywhere) pans,
 // double-click toggles between fit and 100 %, Esc or a click on the background closes.
 // Left/Right (or the arrows at the sides) step through the other images of the chat.
+// Videos play here too (VideoView.qml): Space plays/pauses, M mutes.
 Popup {
     id: viewer
 
@@ -15,6 +16,7 @@ Popup {
     // "All chats": also say in which chat an image was posted.
     property bool showChat: false
     readonly property var current: images[index] || ({})
+    readonly property bool isVideo: current.viewType === "Video"
 
     // Images that aren't a message's (avatars) have no msgId but their file's path.
     signal saveRequested(int msgId, string fileName, string path)
@@ -107,7 +109,11 @@ Popup {
 
         Keys.onEscapePressed: viewer.close()
         Keys.onPressed: event => {
-            if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)
+            if (viewer.isVideo && videoLoader.item && event.key === Qt.Key_Space)
+                videoLoader.item.togglePlay()
+            else if (viewer.isVideo && videoLoader.item && event.key === Qt.Key_M)
+                videoLoader.item.toggleMute()
+            else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)
                 viewer.zoomAt(1.25, width / 2, height / 2)
             else if (event.key === Qt.Key_Minus)
                 viewer.zoomAt(0.8, width / 2, height / 2)
@@ -137,7 +143,7 @@ Popup {
             // Size that fits the window at zoom 1 (never upscaled beyond the original).
             readonly property real fitScale: sourceSize.width > 0 ? Math.min(1, (stage.width - 96) / sourceSize.width, (stage.height - 96) / sourceSize.height) : 1
 
-            source: viewer.url
+            source: viewer.isVideo ? "" : viewer.url
             asynchronous: true
             smooth: true
             mipmap: true
@@ -190,17 +196,37 @@ Popup {
                     viewer.close()
             }
             onDoubleClicked: m => {
-                if (!insideImage(m.x, m.y))
+                if (viewer.isVideo || !insideImage(m.x, m.y))
                     return
                 if (Math.abs(viewer.zoom - 1) > 0.01)
                     viewer.resetView()
                 else
                     viewer.zoomAt(1 / img.fitScale > 1.01 ? 1 / img.fitScale : 2, m.x, m.y)
             }
-            onWheel: w => viewer.zoomAt(Math.pow(1.2, w.angleDelta.y / 120), w.x, w.y)
+            onWheel: w => {
+                if (!viewer.isVideo)
+                    viewer.zoomAt(Math.pow(1.2, w.angleDelta.y / 120), w.x, w.y)
+            }
+        }
+
+        // Videos: the player, with its own controls (on top of the mouse handling above).
+        Loader {
+            id: videoLoader
+            anchors.fill: parent
+            active: viewer.opened && viewer.isVideo
+            source: "VideoView.qml"
+            onLoaded: item.source = Qt.binding(() => viewer.url)
+        }
+
+        Connections {
+            target: videoLoader.item
+            function onBackgroundClicked() {
+                viewer.close()
+            }
         }
 
         PinchHandler {
+            enabled: !viewer.isVideo
             target: null
             property real lastScale: 1
             onActiveChanged: lastScale = 1
@@ -211,6 +237,8 @@ Popup {
         }
 
         Rectangle {
+            // Videos have their controls there.
+            visible: !viewer.isVideo
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottomMargin: 16
@@ -303,7 +331,7 @@ Popup {
 
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
-                ToolTip.text: modelData < 0 ? qsTr("Previous image (←)") : qsTr("Next image (→)")
+                ToolTip.text: modelData < 0 ? qsTr("Previous (←)") : qsTr("Next (→)")
             }
         }
 
@@ -314,6 +342,7 @@ Popup {
             spacing: 4
 
             IconButton {
+                visible: !viewer.isVideo
                 iconName: "add"
                 iconSize: 24
                 iconColor: "white"
@@ -322,6 +351,7 @@ Popup {
             }
 
             IconButton {
+                visible: !viewer.isVideo
                 iconName: "remove"
                 iconSize: 24
                 iconColor: "white"
@@ -330,6 +360,7 @@ Popup {
             }
 
             IconButton {
+                visible: !viewer.isVideo
                 iconName: "fit"
                 iconSize: 24
                 iconColor: "white"
@@ -350,7 +381,7 @@ Popup {
                 iconName: "openExternal"
                 iconSize: 24
                 iconColor: "white"
-                tip: qsTr("Open in external viewer")
+                tip: viewer.isVideo ? qsTr("Open in external player") : qsTr("Open in external viewer")
                 onClicked: Qt.openUrlExternally(viewer.url)
             }
 

@@ -136,6 +136,7 @@ class MessagesModel(SyncListModel):
         "fileSize",
         "imgWidth",
         "imgHeight",
+        "thumbnail",
         "quoteText",
         "quoteSender",
         "quoteColor",

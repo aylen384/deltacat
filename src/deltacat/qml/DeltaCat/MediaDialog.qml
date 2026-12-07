@@ -51,7 +51,7 @@ Popup {
     function activate(item) {
         if (item.viewType === "Webxdc")
             Backend.webxdc.open(item.msgId)
-        else if (item.viewType === "Image" || item.viewType === "Gif")
+        else if (item.viewType === "Image" || item.viewType === "Gif" || item.viewType === "Video")
             imageRequested(item.file, item.msgId)
         else
             Qt.openUrlExternally(item.file)
@@ -221,10 +221,11 @@ Popup {
                         color: Theme.alternateBase
                         clip: true
 
+                        // Videos: their thumbnail, once it has been made.
                         Image {
                             anchors.fill: parent
-                            visible: tile.modelData.viewType !== "Video"
-                            source: visible ? tile.modelData.file : ""
+                            visible: tile.modelData.viewType !== "Video" || !!tile.modelData.thumbnail
+                            source: !visible ? "" : tile.modelData.viewType === "Video" ? tile.modelData.thumbnail : tile.modelData.file
                             asynchronous: true
                             fillMode: Image.PreserveAspectCrop
                             sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
@@ -241,7 +242,7 @@ Popup {
                                 width: 44
                                 height: 44
                                 radius: 22
-                                color: Theme.highlight
+                                color: tile.modelData.thumbnail ? Qt.rgba(0, 0, 0, 0.5) : Theme.highlight
 
                                 Icon {
                                     anchors.centerIn: parent
@@ -254,6 +255,7 @@ Popup {
 
                             Text {
                                 width: parent.width
+                                visible: !tile.modelData.thumbnail
                                 horizontalAlignment: Text.AlignHCenter
                                 text: tile.modelData.fileName
                                 color: Theme.text

@@ -16,6 +16,7 @@ from .links import is_link
 from .models import AccountsModel, ChatsModel, MessagesModel
 from .qrimage import qr_image_url
 from .settings import Settings
+from .thumbnails import VideoThumbnails
 from .webxdc import Webxdc, icon_file, view_type_for
 from .util import (
     chatlist_time,
@@ -195,6 +196,9 @@ class Backend(QObject):
         self._accounts = AccountsModel(self)
         self._chats = ChatsModel(self)
         self._messages = MessagesModel(self)
+        self._thumbnails = VideoThumbnails(self)
+        # A new video thumbnail: show it in the chat and the media dialog.
+        self._thumbnails.ready.connect(lambda *_: self._mark("messages", "media"))
 
         self._dirty = set()
         self._flush_timer = QTimer(self, singleShot=True, interval=40)
@@ -684,6 +688,7 @@ class Backend(QObject):
             view_type = m.get("viewType", "Text")
             file = m.get("file") or ""
             app = self._webxdc_item(mid, file) if view_type == "Webxdc" else {}
+            thumb, thumb_w, thumb_h = self._thumbnails.get(file) if view_type == "Video" else ("", 0, 0)
             call = {}
             if view_type == "Call":
                 try:
@@ -715,8 +720,9 @@ class Backend(QObject):
                     "file": QUrl.fromLocalFile(file).toString() if file else "",
                     "fileName": m.get("fileName") or "",
                     "fileSize": human_size(m.get("fileBytes")),
-                    "imgWidth": m.get("dimensionsWidth") or 0,
-                    "imgHeight": m.get("dimensionsHeight") or 0,
+                    "imgWidth": m.get("dimensionsWidth") or thumb_w,
+                    "imgHeight": m.get("dimensionsHeight") or thumb_h,
+                    "thumbnail": QUrl.fromLocalFile(thumb).toString() if thumb else "",
                     "quoteText": quote.get("text") or "",
                     "quoteSender": quote_sender,
                     "quoteColor": quote.get("authorDisplayColor") or LINK_COLOR,
@@ -747,6 +753,11 @@ class Backend(QObject):
         self._messages.sync(items)
         if self._window_active:
             self._mark_seen(fresh)
+
+    def _video_thumbnail(self, file):
+        """file: URL of a video's thumbnail; "" while it is made (or if it can't be)."""
+        thumb = self._thumbnails.get(file)[0]
+        return QUrl.fromLocalFile(thumb).toString() if thumb else ""
 
     def _webxdc_item(self, msg_id, file, acc=None):
         """Name, icon (file URL), summary and document of the app in a message."""
@@ -1050,6 +1061,7 @@ class Backend(QObject):
             "file": QUrl.fromLocalFile(file).toString() if file else "",
             "fileName": m.get("fileName") or os.path.basename(file),
             "fileSize": human_size(m.get("fileBytes")),
+            "thumbnail": self._video_thumbnail(file) if view_type == "Video" else "",
             "time": chatlist_time(ts * 1000),
             "fullTime": full_time(ts),
             "outgoing": outgoing,
@@ -1060,10 +1072,10 @@ class Backend(QObject):
 
     @Slot(int, result="QVariantList")
     def chatImages(self, chat_id):
-        """The images (and GIFs) in a chat (0: all chats), oldest first, for the image viewer."""
+        """The images, GIFs and videos in a chat (0: all chats), oldest first, for the image viewer."""
         acc = self._acc
         try:
-            ids = self._rpc.get_chat_media(acc, chat_id or None, "Image", "Gif", None)
+            ids = self._rpc.get_chat_media(acc, chat_id or None, "Image", "Gif", "Video")
             fetched = self._rpc.get_messages(acc, ids) if ids else {}
         except Exception as e:
             self.notice.emit(error_text(e))
