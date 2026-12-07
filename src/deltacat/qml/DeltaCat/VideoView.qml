@@ -157,7 +157,7 @@ Item {
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             visible: player.hasAudio
-            iconName: audio.muted ? "volumeOff" : "volume"
+            iconName: audio.muted ? "muted" : "volume"
             iconSize: 22
             iconColor: "white"
             tip: audio.muted ? qsTr("Unmute (M)") : qsTr("Mute (M)")
