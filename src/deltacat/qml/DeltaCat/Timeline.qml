@@ -211,6 +211,11 @@ Rectangle {
             onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         }
 
+        PinnedBar {
+            Layout.fillWidth: true
+            onJumpRequested: msgId => tl.scrollToMessage(msgId)
+        }
+
         ChatSearchBar {
             id: searchBar
             Layout.fillWidth: true
@@ -499,6 +504,11 @@ Rectangle {
             text: !!messageMenu.msg && messageMenu.msg.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
             visible: !!messageMenu.msg && !messageMenu.msg.isInfo && messageMenu.msg.viewType !== "Call"
             onTriggered: Backend.requestForward(messageMenu.msg.msgId)
+        }
+        NMenuItem {
+            text: !!messageMenu.msg && messageMenu.msg.pinned ? qsTr("Unpin") : qsTr("Pin")
+            visible: !!messageMenu.msg && messageMenu.msg.canPin && !!Backend.chatInfo.canSend
+            onTriggered: Backend.setPinned(messageMenu.msg.msgId, !messageMenu.msg.pinned)
         }
         NMenuItem {
             text: qsTr("Copy text")

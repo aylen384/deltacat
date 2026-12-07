@@ -48,6 +48,9 @@ Item {
     required property string webxdcIcon
     required property string webxdcSummary
     required property bool webxdcInfo
+    required property bool pinned
+    required property bool canPin
+    required property int pinTargetId
 
     property Item timeline
 
@@ -59,7 +62,8 @@ Item {
     readonly property bool isAudio: (viewType === "Audio" || viewType === "Voice") && file !== ""
     readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && !isAudio && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
-    readonly property int metaWidth: 76
+    // Room for the time and delivery state (and the pin needle) on the right.
+    readonly property int metaWidth: pinned ? 96 : 76
     // Real contacts (and yourself) have info; core's special contacts don't.
     readonly property bool senderHasInfo: senderId === 1 || senderId > 9
 
@@ -132,6 +136,10 @@ Item {
         id: infoComponent
 
         Item {
+            id: infoItem
+
+            readonly property bool clickable: (root.webxdcInfo && Backend.webxdc.available) || root.pinTargetId > 0
+
             height: infoText.implicitHeight + 14
 
             Text {
@@ -139,7 +147,7 @@ Item {
                 anchors.centerIn: parent
                 width: Math.min(implicitWidth, parent.width - 80)
                 text: root.plainText
-                color: root.webxdcInfo && infoHover.hovered ? Theme.highlight : Theme.buttonText
+                color: infoItem.clickable && infoHover.hovered ? Theme.highlight : Theme.buttonText
                 font.pointSize: Theme.fs(12)
                 font.italic: true
                 wrapMode: Text.Wrap
@@ -147,15 +155,21 @@ Item {
                 textFormat: Text.PlainText
 
                 // Posted by an app: opens it (at the place the message refers to).
+                // About pinning: shows the (un)pinned message.
                 HoverHandler {
                     id: infoHover
-                    enabled: root.webxdcInfo && Backend.webxdc.available
+                    enabled: infoItem.clickable
                     cursorShape: Qt.PointingHandCursor
                 }
 
                 TapHandler {
-                    enabled: root.webxdcInfo && Backend.webxdc.available
-                    onTapped: Backend.webxdc.openInfo(root.msgId)
+                    enabled: infoItem.clickable
+                    onTapped: {
+                        if (root.pinTargetId > 0)
+                            root.timeline.scrollToMessage(root.pinTargetId)
+                        else
+                            Backend.webxdc.openInfo(root.msgId)
+                    }
                 }
             }
         }
@@ -367,6 +381,14 @@ Item {
                     font.pointSize: Theme.fs(14)
                 }
 
+                Icon {
+                    visible: root.pinned
+                    width: Math.round(timeLabel.implicitHeight)
+                    height: width
+                    anchors.verticalCenter: timeLabel.verticalCenter
+                    iconName: "pin"
+                }
+
                 Text {
                     id: timeLabel
                     text: root.time
@@ -405,18 +427,24 @@ Item {
                 ToolTip.visible: metaHover.hovered
                 ToolTip.delay: 400
                 ToolTip.text: {
+                    const lines = [root.fullTime]
                     switch (root.deliveryState) {
                     case "failed":
-                        return root.fullTime + "\n" + qsTr("Failed to send: %1").arg(root.error)
+                        lines.push(qsTr("Failed to send: %1").arg(root.error))
+                        break
                     case "read":
-                        return root.fullTime + "\n" + qsTr("Read")
+                        lines.push(qsTr("Read"))
+                        break
                     case "delivered":
-                        return root.fullTime + "\n" + qsTr("Delivered")
+                        lines.push(qsTr("Delivered"))
+                        break
                     case "pending":
-                        return root.fullTime + "\n" + qsTr("Sending…")
-                    default:
-                        return root.fullTime
+                        lines.push(qsTr("Sending…"))
+                        break
                     }
+                    if (root.pinned)
+                        lines.push(qsTr("Pinned"))
+                    return lines.join("\n")
                 }
             }
 

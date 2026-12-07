@@ -154,6 +154,7 @@ class Backend(QObject):
     chatChanged = Signal()
     selfInfoChanged = Signal()
     chatInfoChanged = Signal()
+    pinnedChanged = Signal()
     replyChanged = Signal()
     loginChanged = Signal()
     startupErrorChanged = Signal()
@@ -177,6 +178,8 @@ class Backend(QObject):
         self._chat = 0
         self._self_info = {}
         self._chat_info = {}
+        # Pinned messages of the current chat, oldest first.
+        self._pinned = []
         self._reply = {}
         self._draft = {}
         # Unsent text in the composer; saved as the chat's draft when it was edited.
@@ -200,7 +203,7 @@ class Backend(QObject):
         self._messages = MessagesModel(self)
         self._thumbnails = VideoThumbnails(self)
         # A new video thumbnail: show it in the chat and the media dialog.
-        self._thumbnails.ready.connect(lambda *_: self._mark("messages", "media"))
+        self._thumbnails.ready.connect(lambda *_: self._mark("messages", "media", "pinned"))
         # Audio lengths core doesn't know: show them once found out.
         self._durations = AudioDurations(self)
         self._durations.ready.connect(lambda *_: self._mark("messages"))
@@ -375,6 +378,9 @@ class Backend(QObject):
                 self._mark("messages")
             if kind in ("ChatModified", "ContactsChanged"):
                 self._mark("chatinfo", "messages")
+            # Edits change a pinned message's summary too.
+            if kind in ("PinnedMessagesChanged", "MsgsChanged", "MsgDeleted"):
+                self._mark("pinned")
         if kind == "ChatDeleted" and chat_id == self._chat:
             self._draft_dirty = False
             self.selectChat(0)
@@ -401,6 +407,8 @@ class Backend(QObject):
                 self._load_chat_info()
             if "messages" in dirty:
                 self._load_messages()
+            if "pinned" in dirty:
+                self._load_pinned()
             if "media" in dirty:
                 self.mediaChanged.emit()
         except Exception:
@@ -802,6 +810,13 @@ class Backend(QObject):
                     "webxdcSummary": app.get("summary", ""),
                     # Info message posted by an app; clicking it opens the app.
                     "webxdcInfo": m.get("systemMessageType") == "WebxdcInfoMessage" and bool(m.get("parentId")),
+                    "pinned": bool(m.get("isPinned")),
+                    # Core refuses to pin info messages and messages that failed to send.
+                    "canPin": not is_info and m.get("state") not in (19, 24),
+                    # "… pinned a message": clicking it shows that message.
+                    "pinTargetId": (m.get("parentId") or 0)
+                    if m.get("systemMessageType") in ("MessagePinned", "MessageUnpinned")
+                    else 0,
                 }
             )
             prev = m
@@ -810,6 +825,64 @@ class Backend(QObject):
         self._messages.sync(items)
         if self._window_active:
             self._mark_seen(fresh)
+
+    def _load_pinned(self):
+        pinned = []
+        if self._chat:
+            acc = self._acc
+            try:
+                ids = self._rpc.get_pinned_messages(acc, self._chat)
+                fetched = self._rpc.get_messages(acc, ids) if ids else {}
+            except Exception:
+                logging.exception("loading the pinned messages failed")
+                ids, fetched = [], {}
+            for mid in ids:
+                m = fetched.get(str(mid)) or fetched.get(mid)
+                if not m or m.get("kind") != "message":
+                    continue
+                view_type = m.get("viewType", "Text")
+                file = m.get("file") or ""
+                thumb = ""
+                if view_type in ("Image", "Gif", "Sticker") and file:
+                    thumb = QUrl.fromLocalFile(file).toString()
+                elif view_type == "Video" and file:
+                    thumb = self._video_thumbnail(file)
+                app = self._webxdc_item(mid, file) if view_type == "Webxdc" else {}
+                # The type emoji is left out where a picture or the app's icon shows the type.
+                shows_type = bool(thumb) or view_type == "Webxdc"
+                try:
+                    summary = self._rpc.get_message_summary_text(acc, mid, True, not shows_type, 200)
+                except Exception:
+                    summary = m.get("text") or m.get("fileName") or view_type
+                if view_type == "Webxdc":
+                    summary = app.get("name") or summary
+                outgoing = m.get("fromId") == SELF_ID
+                sender = m.get("sender") or {}
+                override = m.get("overrideSenderName")
+                if outgoing:
+                    name = self._self_info.get("name") or "Me"
+                else:
+                    name = f"~{override}" if override else sender.get("displayName", "")
+                pinned.append(
+                    {
+                        "msgId": mid,
+                        "viewType": view_type,
+                        "summary": summary,
+                        "senderName": name,
+                        "senderColor": sender.get("color") or LINK_COLOR,
+                        "thumbnail": thumb,
+                        "webxdcIcon": app.get("icon", ""),
+                    }
+                )
+        if pinned != self._pinned:
+            self._pinned = pinned
+            self.pinnedChanged.emit()
+
+    @Slot(int, bool)
+    def setPinned(self, msg_id, pinned):
+        """Pin or unpin a message for everyone in the chat."""
+        self._call(self._rpc.set_pinned_message_state, self._acc, msg_id, pinned)
+        self._mark("pinned", "messages")
 
     def _video_thumbnail(self, file):
         """file: URL of a video's thumbnail; "" while it is made (or if it can't be)."""
@@ -945,6 +1018,7 @@ class Backend(QObject):
         self._load_chats()
         self._load_chat_info()
         self._load_messages()
+        self._load_pinned()
 
     def _set_login(self, **kwargs):
         self._login = {**self._login, **kwargs}
@@ -962,6 +1036,7 @@ class Backend(QObject):
     currentChatId = Property(int, lambda self: self._chat, notify=chatChanged)
     selfInfo = Property("QVariantMap", lambda self: self._self_info, notify=selfInfoChanged)
     chatInfo = Property("QVariantMap", lambda self: self._chat_info, notify=chatInfoChanged)
+    pinnedMessages = Property("QVariantList", lambda self: self._pinned, notify=pinnedChanged)
     reply = Property("QVariantMap", lambda self: self._reply, notify=replyChanged)
     draft = Property("QVariantMap", lambda self: self._draft, notify=draftChanged)
     login = Property("QVariantMap", lambda self: self._login, notify=loginChanged)
@@ -994,6 +1069,7 @@ class Backend(QObject):
         self.chatChanged.emit()
         self._load_chat_info()
         self._load_messages()
+        self._load_pinned()
         self._load_draft()
 
     @Slot(int)

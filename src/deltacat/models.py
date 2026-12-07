@@ -156,6 +156,9 @@ class MessagesModel(SyncListModel):
         "webxdcIcon",
         "webxdcSummary",
         "webxdcInfo",
+        "pinned",
+        "canPin",
+        "pinTargetId",
     ]
 
     hasMoreChanged = Signal()
