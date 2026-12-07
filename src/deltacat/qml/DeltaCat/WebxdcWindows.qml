@@ -217,6 +217,19 @@ Item {
             onActiveChanged: Backend.webxdc.setActive(key, active)
             onClosing: Backend.webxdc.close(key)
 
+            // A link clicked in the app. Web and mailto: links are only opened after asking:
+            // scripts can "click" links too, and opening one sends data out of the sandbox.
+            function openLink(u) {
+                const info = Backend.webxdc.openLink(u)
+                if (!info.external || linkDialog.opened)
+                    return
+                const shown = u.length > 300 ? u.slice(0, 300) + "…" : u
+                if (info.mail)
+                    linkDialog.ask(qsTr("Write an email?"), qsTr("%1 wants to open your email client to write to %2.").arg(appWindow.appName).arg(info.target || qsTr("someone")) + "\n\n" + shown, qsTr("Open email client"), () => Backend.webxdc.openExternal(u), false)
+                else
+                    linkDialog.ask(qsTr("Open link?"), qsTr("%1 wants to open a page on %2 in your browser. The website will see your IP address.").arg(appWindow.appName).arg(info.target) + "\n\n" + shown, qsTr("Open in browser"), () => Backend.webxdc.openExternal(u), false)
+            }
+
             function sameApp(u) {
                 const s = String(u)
                 return s.startsWith("webxdc://" + host + "/") || s === "webxdc://" + host
@@ -340,7 +353,7 @@ Item {
                     settings.fullScreenSupportEnabled: true
                     settings.focusOnNavigationEnabled: true
 
-                    // Only the app's own pages; clicked links go to Backend.webxdc.openLink().
+                    // Only the app's own pages; clicked links go to appWindow.openLink().
                     onNavigationRequested: request => {
                         const u = String(request.url)
                         if (appWindow.sameApp(u) || (!request.isMainFrame && (u.startsWith("data:") || u.startsWith("blob:") || u === "about:blank" || u === "about:srcdoc"))) {
@@ -349,12 +362,12 @@ Item {
                         }
                         request.reject()
                         if (request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation)
-                            Backend.webxdc.openLink(u)
+                            appWindow.openLink(u)
                     }
 
                     onNewWindowRequested: request => {
                         if (request.userInitiated)
-                            Backend.webxdc.openLink(String(request.requestedUrl))
+                            appWindow.openLink(String(request.requestedUrl))
                     }
 
                     onPermissionRequested: permission => permission.deny()
@@ -375,6 +388,11 @@ Item {
                             Backend.showNotice(qsTr("%1 crashed").arg(appWindow.appName))
                     }
                 }
+            }
+
+            ConfirmDialog {
+                id: linkDialog
+                objectName: "linkDialog"
             }
 
             NMenu {

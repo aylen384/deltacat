@@ -9,6 +9,8 @@ Popup {
     property string text
     property string action
     property var callback: null
+    // Red action button, for things that can't be undone.
+    property bool destructive: true
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -19,11 +21,12 @@ Popup {
     focus: true
     padding: 20
 
-    function ask(title, text, action, callback) {
+    function ask(title, text, action, callback, destructive = true) {
         dialog.title = title
         dialog.text = text
         dialog.action = action
         dialog.callback = callback
+        dialog.destructive = destructive
         open()
     }
 
@@ -50,8 +53,10 @@ Popup {
         Text {
             Layout.fillWidth: true
             text: dialog.text
+            textFormat: Text.PlainText
             color: Theme.text
-            wrapMode: Text.Wrap
+            // Long words (URLs) wrap too.
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         }
 
         RowLayout {
@@ -66,7 +71,7 @@ Popup {
 
             NButton {
                 text: dialog.action
-                destructive: true
+                destructive: dialog.destructive
                 onClicked: {
                     const cb = dialog.callback
                     dialog.close()

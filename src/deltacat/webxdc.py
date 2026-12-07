@@ -552,14 +552,24 @@ class Webxdc(QObject):
             self._backend.selectAccount(inst.acc)
         self._backend.showMessage(inst.chat_id, inst.msg_id)
 
-    @Slot(str)
+    @Slot(str, result="QVariantMap")
     def openLink(self, url):
-        """Links clicked in an app: Delta Chat invite/contact links are opened here; web
-        and mailto: links go to the browser / email client. Anything else is ignored."""
+        """A link clicked in an app. Delta Chat invite/contact links are opened here. Web and
+        mailto: links are only described ({"external", "mail", "target"}): apps can "click"
+        links from scripts, so the app window asks before calling openExternal()."""
         lower = url.lower()
         if lower.startswith(("openpgp4fpr:", "https://i.delta.chat/")):
             self._backend.openUrl(url)
         elif lower.startswith(("http://", "https://", "mailto:")):
+            q = QUrl(url)
+            mail = lower.startswith("mailto:")
+            return {"external": True, "mail": mail, "target": q.path() if mail else q.host()}
+        return {"external": False}
+
+    @Slot(str)
+    def openExternal(self, url):
+        """Open a web or mailto: link from an app in the browser / email client."""
+        if url.lower().startswith(("http://", "https://", "mailto:")):
             QDesktopServices.openUrl(QUrl(url))
 
     def _leave_realtime(self, inst):
