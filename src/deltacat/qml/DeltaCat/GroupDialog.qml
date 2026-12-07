@@ -24,6 +24,7 @@ Popup {
     signal leaveRequested
     signal userRequested(int contactId)
     signal mediaRequested
+    signal avatarRequested(string path, string name)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -122,22 +123,27 @@ Popup {
 
                 HoverHandler {
                     id: avatarHover
-                    enabled: dialog.canManage
+                    enabled: dialog.canManage || !!dialog.info.avatar
                     cursorShape: Qt.PointingHandCursor
                 }
 
                 TapHandler {
-                    enabled: dialog.canManage
-                    onTapped: pictureMenu.popup()
+                    enabled: dialog.canManage || !!dialog.info.avatar
+                    onTapped: dialog.canManage ? pictureMenu.popup() : dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
                 }
 
                 ToolTip.visible: avatarHover.hovered
-                ToolTip.text: qsTr("Change picture")
+                ToolTip.text: dialog.canManage ? qsTr("Change picture") : qsTr("View picture")
                 ToolTip.delay: 500
 
                 NMenu {
                     id: pictureMenu
 
+                    NMenuItem {
+                        text: qsTr("View picture")
+                        enabled: !!dialog.info.avatar
+                        onTriggered: dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
+                    }
                     NMenuItem {
                         text: qsTr("Choose picture…")
                         onTriggered: pictureDialog.open()

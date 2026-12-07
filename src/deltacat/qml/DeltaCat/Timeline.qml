@@ -40,8 +40,11 @@ Rectangle {
             scrollToMessage(msgId)
     }
 
-    function saveMessageFile(msgId, fileName) {
+    // Ask where to save a message's file, or (msgId 0) a copy of the local file `path`,
+    // e.g. an avatar.
+    function saveFile(msgId, fileName, path = "") {
         saveDialog.msgId = msgId
+        saveDialog.sourcePath = path
         saveDialog.currentName = fileName
         saveDialog.open()
     }
@@ -80,6 +83,17 @@ Rectangle {
     function openImage(url, chatId, msgId) {
         const id = chatId === undefined ? Backend.currentChatId : chatId
         imageViewer.show(url, Backend.chatImages(id), id === 0, msgId)
+    }
+
+    // A contact's or group's picture (file path), captioned with its name.
+    function openAvatar(path, name) {
+        const url = Backend.fileUrl(path)
+        if (!url)
+            return
+        // Saved as "<name>.<ext>" rather than under the blob's hash name.
+        const ext = (path.match(/\.[A-Za-z0-9]+$/) || [".png"])[0]
+        const base = (name || "").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_").trim() || qsTr("picture")
+        imageViewer.show(url, [{ file: url, postedBy: name, path: path, fileName: base + ext }], false, 0)
     }
 
     function replyTo(msgId) {
@@ -390,7 +404,7 @@ Rectangle {
 
     ImageViewer {
         id: imageViewer
-        onSaveRequested: (msgId, fileName) => tl.saveMessageFile(msgId, fileName)
+        onSaveRequested: (msgId, fileName, path) => tl.saveFile(msgId, fileName, path)
     }
 
     MessageInfoDialog {
@@ -401,19 +415,21 @@ Rectangle {
         id: userDialog
         onTextRequested: (title, text) => tl.textDialogRequested(title, text)
         onMediaRequested: (chatId, name) => tl.openMedia(chatId, name)
+        onAvatarRequested: (path, name) => tl.openAvatar(path, name)
     }
 
     GroupDialog {
         id: groupDialog
         onUserRequested: contactId => userDialog.show(contactId)
         onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
+        onAvatarRequested: (path, name) => tl.openAvatar(path, name)
         onLeaveRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup())
     }
 
     MediaDialog {
         id: mediaDialog
         onImageRequested: (url, msgId) => tl.openImage(url, mediaDialog.chatId, msgId)
-        onSaveRequested: (msgId, fileName) => tl.saveMessageFile(msgId, fileName)
+        onSaveRequested: (msgId, fileName) => tl.saveFile(msgId, fileName)
         onDeleteRequested: msgId => tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(msgId, false))
         onShowInChatRequested: (chatId, msgId) => {
             mediaDialog.close()
@@ -427,10 +443,11 @@ Rectangle {
         id: saveDialog
 
         property int msgId
+        property string sourcePath
 
         title: qsTr("Save file")
         saveMode: true
-        onAccepted: urls => Backend.saveFile(msgId, urls[0])
+        onAccepted: urls => Backend.saveFile(msgId, sourcePath, urls[0])
     }
 
     NMenu {
@@ -477,11 +494,7 @@ Rectangle {
         NMenuItem {
             text: qsTr("Save file as…")
             visible: !!messageMenu.msg && messageMenu.msg.file !== ""
-            onTriggered: {
-                saveDialog.msgId = messageMenu.msg.msgId
-                saveDialog.currentName = messageMenu.msg.fileName
-                saveDialog.open()
-            }
+            onTriggered: tl.saveFile(messageMenu.msg.msgId, messageMenu.msg.fileName)
         }
         NMenuItem {
             text: qsTr("Message info")

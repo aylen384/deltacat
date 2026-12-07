@@ -12,6 +12,7 @@ Popup {
 
     signal textRequested(string title, string text)
     signal mediaRequested(int chatId, string name)
+    signal avatarRequested(string path, string name)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -60,12 +61,29 @@ Popup {
         spacing: 10
 
         Avatar {
+            id: contactAvatar
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: 96
             Layout.preferredHeight: 96
             url: dialog.info.avatar || ""
             name: dialog.info.name || ""
             avatarColor: dialog.info.color || Theme.highlight
+
+            // A picture (not the colored initial) opens in the image viewer.
+            HoverHandler {
+                id: contactAvatarHover
+                enabled: contactAvatar.url !== ""
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                enabled: contactAvatar.url !== ""
+                onTapped: dialog.avatarRequested(contactAvatar.url, contactAvatar.name)
+            }
+
+            ToolTip.visible: contactAvatarHover.hovered
+            ToolTip.text: qsTr("View picture")
+            ToolTip.delay: 500
 
             Rectangle {
                 visible: !!dialog.info.recentlySeen

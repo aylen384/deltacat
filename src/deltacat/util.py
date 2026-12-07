@@ -21,6 +21,9 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 def error_text(exc):
     """Turn a JSON-RPC error into a readable message."""
+    if isinstance(exc, OSError):
+        # args[0] would be just the error number.
+        return str(exc)
     arg = exc.args[0] if exc.args else exc
     if isinstance(arg, dict):
         return str(arg.get("message", arg))

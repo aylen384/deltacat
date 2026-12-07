@@ -16,7 +16,13 @@ Popup {
     property bool showChat: false
     readonly property var current: images[index] || ({})
 
-    signal saveRequested(int msgId, string fileName)
+    // Images that aren't a message's (avatars) have no msgId but their file's path.
+    signal saveRequested(int msgId, string fileName, string path)
+    readonly property bool canSave: !!current.msgId || !!current.path
+
+    function save() {
+        saveRequested(current.msgId || 0, current.fileName || "", current.path || "")
+    }
     property real zoom: 1
     readonly property real minZoom: 0.1
     readonly property real maxZoom: 20
@@ -111,8 +117,8 @@ Popup {
                 viewer.step(-1)
             else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown || event.key === Qt.Key_Space)
                 viewer.step(1)
-            else if (event.key === Qt.Key_S && (event.modifiers & Qt.ControlModifier) && viewer.current.msgId)
-                viewer.saveRequested(viewer.current.msgId, viewer.current.fileName)
+            else if (event.key === Qt.Key_S && (event.modifiers & Qt.ControlModifier) && viewer.canSave)
+                viewer.save()
             else if (event.key === Qt.Key_Home)
                 viewer.step(-viewer.index)
             else if (event.key === Qt.Key_End)
@@ -332,12 +338,12 @@ Popup {
             }
 
             IconButton {
-                visible: !!viewer.current.msgId
+                visible: viewer.canSave
                 iconName: "download"
                 iconSize: 24
                 iconColor: "white"
                 tip: qsTr("Save as… (Ctrl+S)")
-                onClicked: viewer.saveRequested(viewer.current.msgId, viewer.current.fileName)
+                onClicked: viewer.save()
             }
 
             IconButton {

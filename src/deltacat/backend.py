@@ -1,5 +1,6 @@
 import logging
 import os
+import shutil
 import threading
 import unicodedata
 
@@ -1378,13 +1379,18 @@ class Backend(QObject):
             "info": info,
         }
 
-    @Slot(int, str)
-    def saveFile(self, msg_id, url):
+    @Slot(int, str, str)
+    def saveFile(self, msg_id, source, url):
+        """Save a message's file to `url`; with `msg_id` 0, a copy of the local file
+        `source` (e.g. an avatar)."""
         path = local_path(url)
-        if not path:
+        if not path or not (msg_id or source):
             return
         try:
-            self._rpc.save_msg_file(self._acc, msg_id, path)
+            if msg_id:
+                self._rpc.save_msg_file(self._acc, msg_id, path)
+            else:
+                shutil.copyfile(source, path)
         except Exception as e:
             self.notice.emit(error_text(e))
         else:
@@ -1419,6 +1425,11 @@ class Backend(QObject):
     def isDeltaChatLink(self, url):
         """Invite, contact and relay links, which DeltaCat opens itself (mailto: isn't one)."""
         return is_link(url)
+
+    @Slot(str, result=str)
+    def fileUrl(self, path):
+        """file: URL for a local path (e.g. an avatar), "" for none."""
+        return QUrl.fromLocalFile(path).toString() if path else ""
 
     @Slot(result=str)
     def clipboardText(self):
