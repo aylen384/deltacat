@@ -175,6 +175,9 @@ class Backend(QObject):
         self._chat_info = {}
         self._reply = {}
         self._draft = {}
+        # Unsent text in the composer; saved as the chat's draft when it was edited.
+        self._composer_text = ""
+        self._draft_dirty = False
         self._login = {"busy": False, "progress": 0, "status": "", "error": ""}
         self._startup_error = ""
         self._archived = False
@@ -251,6 +254,8 @@ class Backend(QObject):
             logging.exception("maybe_network failed")
 
     def shutdown(self):
+        if self._rpc and not self._closing:
+            self.save_draft()
         self._closing = True
         if self._rpc:
             self._rpc.close()
@@ -359,6 +364,7 @@ class Backend(QObject):
             if kind in ("ChatModified", "ContactsChanged"):
                 self._mark("chatinfo", "messages")
         if kind == "ChatDeleted" and chat_id == self._chat:
+            self._draft_dirty = False
             self.selectChat(0)
 
     def _mark(self, *what):
@@ -763,9 +769,10 @@ class Backend(QObject):
                 draft = self._rpc.get_draft(self._acc, self._chat)
             except Exception:
                 logging.exception("loading the draft failed")
-        if draft:
-            file = draft.get("file") or ""
-            self._draft = {
+        draft = draft or {}
+        file = draft.get("file") or ""
+        self._draft = (
+            {
                 "text": draft.get("text") or "",
                 "file": file,
                 "fileUrl": QUrl.fromLocalFile(file).toString() if file else "",
@@ -773,10 +780,67 @@ class Backend(QObject):
                 "fileSize": human_size(draft.get("fileBytes")) if file else "",
                 "viewType": draft.get("viewType") or "File",
             }
-        else:
-            self._draft = {}
+            if draft
+            else {}
+        )
+        # The composer shows the draft's text (draftReplaced); it is saved again only if edited.
+        self._composer_text = self._draft.get("text", "")
+        self._draft_dirty = False
+        if not self._reply.get("editId"):
+            quote = draft.get("quote") or {}
+            quote_text = quote.get("text") or ""
+            reply = (
+                {
+                    "msgId": quote["messageId"],
+                    "sender": quote.get("authorDisplayName") or "",
+                    "color": quote.get("authorDisplayColor") or LINK_COLOR,
+                    "text": quote_text.replace("\n", " ")[:200],
+                    "fullText": quote_text,
+                }
+                if quote.get("messageId")
+                else {}
+            )
+            if reply != self._reply:
+                self._reply = reply
+                self.replyChanged.emit()
         self.draftChanged.emit()
         self.draftReplaced.emit()
+
+    def save_draft(self):
+        """Store the composer's unsent text (with the reply and the attached file) as the
+        current chat's draft in core, if it was edited since the draft was loaded."""
+        if not self._draft_dirty:
+            return
+        self._draft_dirty = False
+        if not self._rpc or not self._chat or self._reply.get("editId"):
+            return
+        text = self._composer_text if self._composer_text.strip() else None
+        file = self._draft.get("file") or None
+        quote = self._reply.get("msgId") or None
+        try:
+            if text or file or quote:
+                self._rpc.misc_set_draft(
+                    self._acc,
+                    self._chat,
+                    text,
+                    file,
+                    (self._draft.get("fileName") or None) if file else None,
+                    quote,
+                    (self._draft.get("viewType") or None) if file else None,
+                )
+            else:
+                self._rpc.remove_draft(self._acc, self._chat)
+        except Exception:
+            logging.exception("saving the draft failed")
+
+    @Slot(str)
+    def setComposerText(self, text):
+        """The composer's text, kept so it can be saved as draft (see save_draft())."""
+        # While editing a message, the composer holds that message's text, not the draft.
+        if not self._chat or self._reply.get("editId") or text == self._composer_text:
+            return
+        self._composer_text = text
+        self._draft_dirty = True
 
     def _mark_seen(self, fresh=None):
         if not self._chat:
@@ -789,12 +853,15 @@ class Backend(QObject):
             logging.exception("marking messages seen failed")
 
     def _select_account(self, acc):
+        self.save_draft()
         self._acc = acc
         self._chat = 0
         self._archived = False
         self._query = ""
         self._reply = {}
         self._draft = {}
+        self._composer_text = ""
+        self._draft_dirty = False
         self._rpc.select_account(acc)
         self._load_self()
         self._set_login(busy=False, progress=0, status="", error="")
@@ -848,9 +915,12 @@ class Backend(QObject):
             return
         if chat_id == self._chat:
             return
+        self.save_draft()
         self._chat = chat_id
         self._limit = PAGE_SIZE
         self._reply = {}
+        self._composer_text = ""
+        self._draft_dirty = False
         self.replyChanged.emit()
         self.chatChanged.emit()
         self._load_chat_info()
@@ -1077,43 +1147,66 @@ class Backend(QObject):
     def setWindowActive(self, active):
         if active and not self._window_active:
             self._maybe_network()
+        if not active:
+            # Keep unsent text even if DeltaCat doesn't get to quit normally.
+            self.save_draft()
         self._window_active = active
         if active and self._chat:
             self._mark("messages")
 
     # ---------------------------------------------------------------- sending
 
-    @Slot(str)
+    @Slot(str, result=bool)
     def sendText(self, text):
+        """Send the composer's text (and the draft's file), or save the message being edited.
+        False if that failed; the composer then keeps the text."""
         text = text.strip()
         edit_id = self._reply.get("editId")
         draft_file = "" if edit_id else self._draft.get("file", "")
         if not self._chat or not (text or draft_file):
-            return
+            return True
         if edit_id:
-            self._call(self._rpc.send_edit_request, self._acc, edit_id, text)
-        else:
-            data = {"text": text}
-            if draft_file:
-                data.update(
-                    file=draft_file,
-                    filename=self._draft.get("fileName") or os.path.basename(draft_file),
-                    viewtype=self._draft.get("viewType") or "File",
-                )
-            if self._reply.get("msgId"):
-                data["quotedMessageId"] = self._reply["msgId"]
-            self._call(self._rpc.send_msg, self._acc, self._chat, data)
-            if self._draft:
-                self.clearDraft()
-        self.clearReply()
+            try:
+                self._rpc.send_edit_request(self._acc, edit_id, text)
+            except Exception as e:
+                self.notice.emit(error_text(e))
+                return False
+            self.clearReply()
+            return True
+        data = {"text": text}
+        if draft_file:
+            data.update(
+                file=draft_file,
+                filename=self._draft.get("fileName") or os.path.basename(draft_file),
+                viewtype=self._draft.get("viewType") or "File",
+            )
+        if self._reply.get("msgId"):
+            data["quotedMessageId"] = self._reply["msgId"]
+        try:
+            self._rpc.send_msg(self._acc, self._chat, data)
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return False
+        # Sent: the draft (text, file and reply) is done with.
+        self._call(self._rpc.remove_draft, self._acc, self._chat)
+        self._draft = {}
+        self._composer_text = ""
+        self._draft_dirty = False
+        self.draftChanged.emit()
+        if self._reply:
+            self._reply = {}
+            self.replyChanged.emit()
+        return True
 
     @Slot()
     def clearDraft(self):
-        """Drop the chat's draft (e.g. the file an app put there); the typed text stays."""
-        if self._chat:
-            self._call(self._rpc.remove_draft, self._acc, self._chat)
+        """Drop the draft's file (e.g. one an app put there); the typed text stays."""
+        if not self._draft:
+            return
         self._draft = {}
+        self._draft_dirty = True
         self.draftChanged.emit()
+        self.save_draft()
 
     @Slot()
     def reloadDraft(self):
@@ -1137,7 +1230,10 @@ class Backend(QObject):
 
     @Slot(int)
     def replyTo(self, msg_id):
+        if self._reply.get("editId"):
+            self._end_edit()
         self._reply = self._quote_info(msg_id)
+        self._draft_dirty = True
         self.replyChanged.emit()
 
     @Slot(int, result=str)
@@ -1145,6 +1241,8 @@ class Backend(QObject):
         info = self._quote_info(msg_id)
         if not info:
             return ""
+        # The composer gets the message's text; keep what was typed so far as draft.
+        self.save_draft()
         self._reply = {**info, "msgId": 0, "editId": msg_id}
         self.replyChanged.emit()
         return info.get("fullText", "")
@@ -1158,9 +1256,18 @@ class Backend(QObject):
 
     @Slot()
     def clearReply(self):
-        if self._reply:
+        if self._reply.get("editId"):
+            self._end_edit()
+        elif self._reply:
             self._reply = {}
+            self._draft_dirty = True
             self.replyChanged.emit()
+
+    def _end_edit(self):
+        """Leave edit mode; the composer gets the draft (text typed before editing) back."""
+        self._reply = {}
+        self.replyChanged.emit()
+        self._load_draft()
 
     def _quote_info(self, msg_id):
         for it in self._messages.items():
@@ -1695,6 +1802,7 @@ class Backend(QObject):
 
     @Slot()
     def blockChat(self):
+        self._draft_dirty = False
         self._call(self._rpc.block_chat, self._acc, self._chat)
         self.selectChat(0)
 
@@ -1702,6 +1810,8 @@ class Backend(QObject):
     def deleteChat(self, chat_id):
         """Delete a chat; groups and channels you're still in are left first, so the
         other members see that you're gone (instead of you silently disappearing)."""
+        if chat_id == self._chat:
+            self._draft_dirty = False
         try:
             chat = self._rpc.get_full_chat_by_id(self._acc, chat_id)
             if chat.get("chatType") in ("Group", "InBroadcast") and chat.get("selfInGroup"):

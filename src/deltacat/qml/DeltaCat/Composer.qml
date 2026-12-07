@@ -28,11 +28,17 @@ Rectangle {
     }
 
     function send() {
-        if (input.text.trim() === "" && !hasDraftFile)
+        const text = input.text
+        if (text.trim() === "" && !hasDraftFile)
             return
-        Backend.sendText(input.text)
         input.clear()
-        sent()
+        if (Backend.sendText(text)) {
+            sent()
+        } else {
+            // Not sent: keep the text so it can be retried.
+            input.text = text
+            input.cursorPosition = text.length
+        }
     }
 
     function cancel() {
@@ -47,12 +53,13 @@ Rectangle {
             input.clear()
             Qt.callLater(composer.focusInput)
         }
+        // The chat's draft was loaded (chat switched, editing ended, or an app changed it).
         function onDraftReplaced() {
             if (composer.editing)
                 return
             const text = Backend.draft.text || ""
+            input.text = text
             if (text !== "" || !!Backend.draft.file) {
-                input.text = text
                 input.cursorPosition = text.length
                 Qt.callLater(composer.focusInput)
             }
@@ -231,6 +238,8 @@ Rectangle {
                     verticalAlignment: TextEdit.AlignVCenter
                     font.pointSize: Theme.fs(14)
                     background: null
+                    // Saved as the chat's draft when leaving the chat (see Backend.save_draft).
+                    onTextChanged: Backend.setComposerText(text)
 
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
