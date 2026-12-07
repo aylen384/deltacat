@@ -20,9 +20,12 @@
   #avatar { width: 128px; height: 128px; border-radius: 50%; }
   #name { font-size: 24px; font-weight: bold; }
   #status { color: var(--muted); font-size: 15px; }
+  .icon { display: inline-block; background-color: currentColor;
+    -webkit-mask: var(--icon) no-repeat center / contain;
+    mask: var(--icon) no-repeat center / contain; }
   #remoteMuted { position: absolute; left: 16px; top: 16px; display: none; align-items: center;
     gap: 6px; padding: 6px 12px; border-radius: 16px; background: #000a; color: #fff; }
-  #remoteMuted svg { width: 18px; height: 18px; fill: currentColor; }
+  #remoteMuted .icon { width: 18px; height: 18px; }
   #controls { position: absolute; left: 0; right: 0; bottom: 0; height: 80px; display: flex;
     align-items: center; justify-content: center; gap: 18px; background: linear-gradient(#0000, #0009); }
   button { width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer; padding: 0;
@@ -34,7 +37,7 @@
   button.green { background: var(--green); color: white; }
   button.small { width: 44px; height: 44px; background: transparent; }
   button.small:hover { background: var(--panel2); }
-  button svg { width: 26px; height: 26px; fill: currentColor; }
+  button .icon { width: 26px; height: 26px; }
   .hidden { display: none !important; }
   /* Mic / camera buttons with a small arrow (top right) that opens the device menu. */
   .withMenu { position: relative; }
@@ -44,7 +47,7 @@
     border-radius: 50%; border: 2px solid #202228; background: var(--panel2); color: #fff;
     display: flex; align-items: center; justify-content: center; cursor: pointer; box-sizing: border-box; }
   .caret:hover { background: #4a505b; }
-  .caret svg { width: 16px; height: 16px; fill: currentColor; }
+  .caret .icon { width: 16px; height: 16px; }
   .caret.hidden { display: none; }
   #menu { position: absolute; min-width: 240px; max-width: 360px; padding: 6px 0;
     border-radius: 8px; background: var(--panel); box-shadow: 0 4px 20px #000b; z-index: 10; }
@@ -53,7 +56,8 @@
   #menu .item { display: flex; align-items: center; gap: 10px; padding: 8px 14px; cursor: pointer;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #menu .item:hover { background: var(--panel2); }
-  #menu .check { width: 18px; height: 18px; flex: none; fill: var(--accent); visibility: hidden; }
+  #menu .check { width: 18px; height: 18px; flex: none; background-color: var(--accent); visibility: hidden;
+    --icon: url("../icons/check.svg"); }
   #menu .item.selected .check { visibility: visible; }
   #menu .label { overflow: hidden; text-overflow: ellipsis; }
   #menu .sep { height: 1px; margin: 6px 0; background: #3a3f48; }
@@ -70,23 +74,23 @@
   <div id="name"></div>
   <div id="status"></div>
 </div>
-<div id="remoteMuted"><svg viewBox="0 0 24 24"><path id="remoteMutedIcon"/></svg><span></span></div>
+<div id="remoteMuted"><span class="icon" style="--icon: url('../icons/micOff.svg');"></span><span></span></div>
 
 <div id="menu" class="hidden"></div>
 
 <div id="controls">
-  <button id="decline" class="red hidden" title="Decline"><svg viewBox="0 0 24 24"><path id="i-decline"/></svg></button>
-  <button id="accept" class="green hidden" title="Answer"><svg viewBox="0 0 24 24"><path id="i-accept"/></svg></button>
-  <button id="acceptVideo" class="green hidden" title="Answer with video"><svg viewBox="0 0 24 24"><path id="i-acceptVideo"/></svg></button>
+  <button id="decline" class="red hidden" title="Decline"><span id="i-decline" class="icon"></span></button>
+  <button id="accept" class="green hidden" title="Answer"><span id="i-accept" class="icon"></span></button>
+  <button id="acceptVideo" class="green hidden" title="Answer with video"><span id="i-acceptVideo" class="icon"></span></button>
   <div class="withMenu">
-    <button id="mic" class="hidden"><svg viewBox="0 0 24 24"><path id="i-mic"/></svg></button>
-    <div id="micMenu" class="caret hidden" title="Microphone and speaker"><svg viewBox="0 0 24 24"><path id="i-micCaret"/></svg></div>
+    <button id="mic" class="hidden"><span id="i-mic" class="icon"></span></button>
+    <div id="micMenu" class="caret hidden" title="Microphone and speaker"><span id="i-micCaret" class="icon"></span></div>
   </div>
   <div class="withMenu">
-    <button id="cam" class="hidden"><svg viewBox="0 0 24 24"><path id="i-cam"/></svg></button>
-    <div id="camMenu" class="caret hidden" title="Camera"><svg viewBox="0 0 24 24"><path id="i-camCaret"/></svg></div>
+    <button id="cam" class="hidden"><span id="i-cam" class="icon"></span></button>
+    <div id="camMenu" class="caret hidden" title="Camera"><span id="i-camCaret" class="icon"></span></div>
   </div>
-  <button id="hangup" class="red hidden" title="Hang up"><svg viewBox="0 0 24 24"><path id="i-hangup"/></svg></button>
+  <button id="hangup" class="red hidden" title="Hang up"><span id="i-hangup" class="icon"></span></button>
 </div>
 <script>
 "use strict";
@@ -96,25 +100,12 @@
 // TURN/STUN candidate is gathered), then ICE trickling and muted state over the
 // negotiated data channels "iceTrickling" (id 1) and "mutedState" (id 3).
 
-const ICONS = {
-  mic: "M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z",
-  micOff: "M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z",
-  cam: "M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z",
-  camOff: "M21 6.5l-4 4V7c0-.55-.45-1-1-1H9.82L21 17.18V6.5zM3.27 2L2 3.27 4.73 6H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.21 0 .39-.08.54-.18L19.73 21 21 19.73 3.27 2z",
-  phone: "M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z",
-  hangup: "M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z",
-  caretUp: "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z",
-  check: "M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z",
-  settings: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z",
-};
-
 const $ = (id) => document.getElementById(id);
 const toPython = (cmd, data = {}) => console.log("DCCALL " + JSON.stringify({ cmd, ...data }));
-const icon = (id, name) => $("i-" + id).setAttribute("d", ICONS[name]);
+const icon = (id, name) => $("i-" + id).style.setProperty("--icon", `url("../icons/${name}.svg")`);
 
-icon("decline", "hangup"); icon("hangup", "hangup"); icon("accept", "phone");
-icon("acceptVideo", "cam"); icon("micCaret", "caretUp"); icon("camCaret", "caretUp");
-$("remoteMutedIcon").setAttribute("d", ICONS.micOff);
+icon("decline", "hangup"); icon("hangup", "hangup"); icon("accept", "call");
+icon("acceptVideo", "video"); icon("micCaret", "up"); icon("camCaret", "up");
 
 let cfg = null;
 let prefs = {};
@@ -332,7 +323,7 @@ function camOn() { const v = localStream.getVideoTracks()[0]; return !!v && v.en
 function updateButtons() {
   const m = micOn(), c = camOn();
   icon("mic", m ? "mic" : "micOff");
-  icon("cam", c ? "cam" : "camOff");
+  icon("cam", c ? "video" : "camOff");
   $("mic").classList.toggle("off", !m);
   $("cam").classList.toggle("off", !c);
   $("mic").title = m ? "Mute microphone" : localStream.getAudioTracks().length ? "Unmute microphone" : "No microphone";
@@ -430,7 +421,7 @@ function openMenu(anchor, sections) {
     for (const it of [{ id: "", label: "System default" }, ...sec.items]) {
       const row = document.createElement("div");
       row.className = "item" + ((sec.selected || "") === it.id ? " selected" : "");
-      row.innerHTML = `<svg class="check" viewBox="0 0 24 24"><path d="${ICONS.check}"/></svg>`;
+      row.innerHTML = '<span class="icon check"></span>';
       row.appendChild(Object.assign(document.createElement("span"), { className: "label", textContent: it.label }));
       row.onclick = (e) => { e.stopPropagation(); closeMenu(); sec.onPick(it.id); };
       menu.appendChild(row);
