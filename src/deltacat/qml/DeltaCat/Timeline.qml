@@ -12,7 +12,7 @@ Rectangle {
     property int pendingScrollMsgId: 0
 
     signal textDialogRequested(string title, string text)
-    signal confirmRequested(string title, string text, string action, var callback)
+    signal confirmRequested(string title, string text, string action, var callback, bool destructive)
 
     color: Theme.window
 
@@ -73,6 +73,11 @@ Rectangle {
 
     function openUserInfo(contactId) {
         userDialog.show(contactId)
+    }
+
+    // A contact shared in a message (vCard): add them and open the chat with them.
+    function startVcardChat(msgId, name) {
+        tl.confirmRequested(qsTr("Chat with %1?").arg(name || qsTr("this contact")), qsTr("The contact is added to your contacts and the chat with them is opened."), qsTr("Start chat"), () => Backend.openVcardChat(msgId), false)
     }
 
     function openGroupDialog() {
@@ -202,11 +207,11 @@ Rectangle {
             onEncryptionInfoRequested: tl.textDialogRequested(qsTr("Encryption info"), Backend.encryptionInfo())
             onDeleteChatRequested: {
                 const chatId = Backend.currentChatId
-                tl.confirmRequested(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device? Groups and channels are left first, so the others see you're gone."), qsTr("Delete"), () => Backend.deleteChat(chatId))
+                tl.confirmRequested(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device? Groups and channels are left first, so the others see you're gone."), qsTr("Delete"), () => Backend.deleteChat(chatId), true)
             }
             onMembersRequested: groupDialog.open()
             onUserRequested: contactId => userDialog.show(contactId)
-            onLeaveGroupRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup())
+            onLeaveGroupRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
             onSearchRequested: searchBar.visible ? searchBar.close() : searchBar.open()
             onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         }
@@ -452,14 +457,18 @@ Rectangle {
         onUserRequested: contactId => userDialog.show(contactId)
         onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         onAvatarRequested: (path, name) => tl.openAvatar(path, name)
-        onLeaveRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup())
+        onLeaveRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
     }
 
     MediaDialog {
         id: mediaDialog
         onImageRequested: (url, msgId) => tl.openImage(url, mediaDialog.chatId, msgId)
         onSaveRequested: (msgId, fileName) => tl.saveFile(msgId, fileName)
-        onDeleteRequested: msgId => tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(msgId, false))
+        onDeleteRequested: msgId => tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(msgId, false), true)
+        onVcardRequested: (msgId, name) => {
+            mediaDialog.close()
+            tl.startVcardChat(msgId, name)
+        }
         onShowInChatRequested: (chatId, msgId) => {
             mediaDialog.close()
             userDialog.close()
@@ -521,6 +530,11 @@ Rectangle {
             onTriggered: Backend.webxdc.open(messageMenu.msg.msgId)
         }
         NMenuItem {
+            text: qsTr("Start chat")
+            visible: !!messageMenu.msg && messageMenu.msg.isVcard
+            onTriggered: tl.startVcardChat(messageMenu.msg.msgId, messageMenu.msg.vcardName)
+        }
+        NMenuItem {
             text: qsTr("Open file")
             visible: !!messageMenu.msg && messageMenu.msg.file !== "" && messageMenu.msg.viewType !== "Webxdc"
             onTriggered: Qt.openUrlExternally(messageMenu.msg.file)
@@ -540,7 +554,7 @@ Rectangle {
             destructive: true
             onTriggered: {
                 const id = messageMenu.msg.msgId
-                tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(id, false))
+                tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(id, false), true)
             }
         }
         NMenuItem {
@@ -549,7 +563,7 @@ Rectangle {
             visible: !!messageMenu.msg && messageMenu.msg.outgoing
             onTriggered: {
                 const id = messageMenu.msg.msgId
-                tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message for everyone in the chat?"), qsTr("Delete"), () => Backend.deleteMessage(id, true))
+                tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message for everyone in the chat?"), qsTr("Delete"), () => Backend.deleteMessage(id, true), true)
             }
         }
     }

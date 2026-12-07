@@ -62,7 +62,8 @@ buttons are hidden and apps can't be started),
 - Sounds for new messages, incoming calls and outgoing calls (each can be switched off), taken
   from the freedesktop sound theme (`sound-theme-freedesktop`); call sounds stop after 60 s
 - Messages: replies, editing, reactions, deleting, images, GIFs, files, links, message info;
-  audio files and voice messages play right in the chat (play/pause, seek)
+  audio files and voice messages play right in the chat (play/pause, seek); shared contacts
+  show as contact cards to start a chat from
 - Search in a chat (search icon or Ctrl+F), "Apps & media" per chat (chat menu, contact info,
   group settings)
 - Groups: members, name, topic, picture; contact info; QR code invites and scanning

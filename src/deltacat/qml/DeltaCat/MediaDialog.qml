@@ -25,6 +25,7 @@ Popup {
     signal saveRequested(int msgId, string fileName)
     signal deleteRequested(int msgId)
     signal showInChatRequested(int chatId, int msgId)
+    signal vcardRequested(int msgId, string name)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -53,6 +54,8 @@ Popup {
             Backend.webxdc.open(item.msgId)
         else if (item.viewType === "Image" || item.viewType === "Gif" || item.viewType === "Video")
             imageRequested(item.file, item.msgId)
+        else if (item.viewType === "Vcard" && item.vcardName !== "")
+            vcardRequested(item.msgId, item.vcardName)
         else
             Qt.openUrlExternally(item.file)
     }
@@ -487,7 +490,7 @@ Popup {
         property var item: null
 
         NMenuItem {
-            text: !!itemMenu.item && itemMenu.item.viewType === "Webxdc" ? qsTr("Start app") : qsTr("Open")
+            text: !!itemMenu.item && itemMenu.item.viewType === "Webxdc" ? qsTr("Start app") : !!itemMenu.item && itemMenu.item.viewType === "Vcard" && itemMenu.item.vcardName !== "" ? qsTr("Start chat") : qsTr("Open")
             enabled: !!itemMenu.item && (itemMenu.item.viewType !== "Webxdc" || Backend.webxdc.available)
             onTriggered: dialog.activate(itemMenu.item)
         }

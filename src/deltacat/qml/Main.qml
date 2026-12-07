@@ -189,7 +189,7 @@ ApplicationWindow {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 360
                 onTextDialogRequested: (title, text) => textDialog.show(title, text)
-                onConfirmRequested: (title, text, action, callback) => confirmDialog.ask(title, text, action, callback)
+                onConfirmRequested: (title, text, action, callback, destructive) => confirmDialog.ask(title, text, action, callback, destructive)
             }
         }
     }

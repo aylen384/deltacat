@@ -48,6 +48,10 @@ Item {
     required property string webxdcIcon
     required property string webxdcSummary
     required property bool webxdcInfo
+    required property string vcardName
+    required property string vcardAddr
+    required property string vcardColor
+    required property string vcardAvatar
     required property bool pinned
     required property bool canPin
     required property int pinTargetId
@@ -60,7 +64,9 @@ Item {
     // A video with a thumbnail is shown like an image (without one, as a file).
     readonly property bool isVideoThumb: viewType === "Video" && file !== "" && thumbnail !== ""
     readonly property bool isAudio: (viewType === "Audio" || viewType === "Voice") && file !== ""
-    readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && !isAudio && file !== ""
+    // A shared contact core could read; other vCards are shown as files.
+    readonly property bool isVcard: viewType === "Vcard" && file !== "" && vcardAddr !== ""
+    readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && !isAudio && !isVcard && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
     // Room for the time and delivery state (and the pin needle) on the right.
     readonly property int metaWidth: pinned ? 96 : 76
@@ -318,6 +324,13 @@ Item {
                     active: root.isWebxdc
                     visible: active
                     sourceComponent: webxdcComponent
+                }
+
+                Loader {
+                    Layout.preferredWidth: Math.min(content.width, 340)
+                    active: root.isVcard
+                    visible: active
+                    sourceComponent: vcardComponent
                 }
 
                 Loader {
@@ -839,6 +852,47 @@ Item {
 
             TapHandler {
                 onTapped: if (Backend.webxdc.available) Backend.webxdc.open(root.msgId)
+            }
+        }
+    }
+
+    Component {
+        id: vcardComponent
+
+        Rectangle {
+            implicitHeight: 64
+            radius: 4
+            color: vcardHover.hovered ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 10
+
+                Avatar {
+                    Layout.preferredWidth: 48
+                    Layout.preferredHeight: 48
+                    url: root.vcardAvatar
+                    name: root.vcardName
+                    avatarColor: root.vcardColor
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.vcardName
+                    color: Theme.text
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+            }
+
+            HoverHandler {
+                id: vcardHover
+                cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                onTapped: root.timeline.startVcardChat(root.msgId, root.vcardName)
             }
         }
     }

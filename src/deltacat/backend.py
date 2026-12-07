@@ -10,7 +10,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtNetwork import QNetworkInformation
 
 from . import notifications, sounds
-from .avatars import avatar_file
+from .avatars import avatar_file, vcard_avatar_file
 from .calls import Calls
 from .links import is_link
 from .models import AccountsModel, ChatsModel, MessagesModel
@@ -759,6 +759,7 @@ class Backend(QObject):
                 except Exception:
                     logging.debug("call_info failed for %s", mid, exc_info=True)
             call_state = call.get("state") or {}
+            vcard = (m.get("vcardContact") or {}) if view_type == "Vcard" else {}
             if m.get("state") == 10 and not outgoing:
                 fresh.append(mid)
             items.append(
@@ -810,6 +811,11 @@ class Backend(QObject):
                     "webxdcSummary": app.get("summary", ""),
                     # Info message posted by an app; clicking it opens the app.
                     "webxdcInfo": m.get("systemMessageType") == "WebxdcInfoMessage" and bool(m.get("parentId")),
+                    # Shared contact (vCard): shown as a contact card to start a chat from.
+                    "vcardName": vcard.get("displayName") or "",
+                    "vcardAddr": vcard.get("addr") or "",
+                    "vcardColor": vcard.get("color") or LINK_COLOR,
+                    "vcardAvatar": vcard_avatar_file(vcard.get("profileImage")),
                     "pinned": bool(m.get("isPinned")),
                     # Core refuses to pin info messages and messages that failed to send.
                     "canPin": not is_info and m.get("state") not in (19, 24),
@@ -1158,6 +1164,7 @@ class Backend(QObject):
         file = m.get("file") or ""
         view_type = m.get("viewType", "File")
         app = self._webxdc_item(mid, file, acc) if view_type == "Webxdc" else {}
+        vcard_name = (m.get("vcardContact") or {}).get("displayName") or "" if view_type == "Vcard" else ""
         ts = m.get("timestamp", 0)
         chat_id = m.get("chatId", 0)
         if chat_id not in chats:
@@ -1198,9 +1205,10 @@ class Backend(QObject):
             "time": chatlist_time(ts * 1000),
             "fullTime": full_time(ts),
             "outgoing": outgoing,
-            "name": app.get("name") or m.get("fileName") or "",
+            "name": app.get("name") or vcard_name or m.get("fileName") or "",
             "icon": app.get("icon", ""),
             "summary": app.get("document") or app.get("summary") or "",
+            "vcardName": vcard_name,
         }
 
     @Slot(int, result="QVariantList")
@@ -1724,6 +1732,23 @@ class Backend(QObject):
                 self.setShowArchived(False)
             self._load_chats()
             self.selectChat(chat)
+
+    @Slot(int)
+    def openVcardChat(self, msg_id):
+        """Add the contact shared in a message (vCard) and open the chat with them."""
+        acc = self._acc
+        try:
+            path = self._rpc.get_message(acc, msg_id).get("file")
+            ids = self._rpc.import_vcard(acc, path) if path else []
+            if not ids:
+                self.notice.emit("No contact found in this file")
+                return
+            chat = self._rpc.create_chat_by_contact_id(acc, ids[0])
+        except Exception as e:
+            self.notice.emit(error_text(e))
+            return
+        self._load_chats()
+        self.openChat(chat)
 
     @Slot(int, str)
     def renameContact(self, contact_id, name):

@@ -1,6 +1,9 @@
 """Round avatars, drawn the same way for the chat list and desktop notifications."""
 
+import base64
+import binascii
 import hashlib
+import logging
 import os
 import re
 
@@ -65,4 +68,23 @@ def avatar_file(path, name, color, size=128):
             img = letter_image(name, color, size)
         os.makedirs(CACHE_DIR, exist_ok=True)
         img.save(target)
+    return target
+
+
+def vcard_avatar_file(data):
+    """File with a shared contact's (vCard) picture, given in Base64; "" for none."""
+    if not data:
+        return ""
+    target = os.path.join(CACHE_DIR, "vcard-" + hashlib.sha1(data.encode()).hexdigest())
+    if not os.path.exists(target):
+        try:
+            raw = base64.b64decode(data)
+        except (binascii.Error, ValueError):
+            logging.debug("invalid vCard picture")
+            return ""
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        tmp = target + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(raw)
+        os.replace(tmp, target)
     return target
