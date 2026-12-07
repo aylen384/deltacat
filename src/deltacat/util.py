@@ -53,7 +53,7 @@ def rich_text(text, link_color):
 
 
 def is_emoji_only(text):
-    """True for short messages that consist only of emoji (displayed big, like nheko does)."""
+    """True for short messages that consist only of emoji (displayed big)."""
     text = text.strip()
     if not text or len(text) > 16:
         return False

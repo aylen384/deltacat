@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>chat.deltacat.DeltaCat</id>
   <name>DeltaCat</name>
-  <summary>Delta Chat client in the style of nheko</summary>
+  <summary>DeltaChat client</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <launchable type="desktop-id">deltacat.desktop</launchable>

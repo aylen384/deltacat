@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The narrow column on the far left. nheko shows communities here, we show Delta Chat profiles.
+// The narrow column on the far left. Shows the Delta Chat profiles.
 Rectangle {
     id: root
 

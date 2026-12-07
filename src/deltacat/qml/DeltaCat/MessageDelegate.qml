@@ -380,7 +380,7 @@ Item {
                 }
             }
 
-            // Timestamp and delivery state on the right, like nheko. The row is one text line
+            // Timestamp and delivery state on the right. The row is one text line
             // high (the first line: sender name or message text) and both items are centered in it.
             Row {
                 anchors.right: parent.right

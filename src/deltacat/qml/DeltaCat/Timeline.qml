@@ -353,7 +353,7 @@ Rectangle {
             }
         }
 
-        // Contact request, shown instead of the composer (like nheko's invite bar).
+        // Contact request, shown instead of the composer.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: requestColumn.implicitHeight + 32

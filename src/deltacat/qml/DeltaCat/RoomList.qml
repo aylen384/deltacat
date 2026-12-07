@@ -21,7 +21,7 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Own profile, like nheko's user info panel. Clicking it opens the profile settings.
+        // Own profile. Clicking it opens the profile settings.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
@@ -241,7 +241,7 @@ Rectangle {
             color: Theme.separator
         }
 
-        // Footer, like nheko's room list footer.
+        // Room list footer.
         RowLayout {
             Layout.fillWidth: true
             // Same height as the message input bar next to it.

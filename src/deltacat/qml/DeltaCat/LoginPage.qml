@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Modeled after nheko's login page (logo, narrow centered form) with the options of
+// Login page (logo, narrow centered form) with the options of
 // Delta Chat Android: create a new profile, or bring an existing one.
 Rectangle {
     id: page

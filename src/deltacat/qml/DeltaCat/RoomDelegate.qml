@@ -30,13 +30,13 @@ ItemDelegate {
     padding: 0
     hoverEnabled: true
 
-    // Like nheko: avatar a bit more than two lines of text, small padding.
+    // Avatar a bit more than two lines of text, small padding.
     readonly property int avatarSize: Math.round(Theme.fs(14) * 1.333 * 2.5)
 
     background: Rectangle {
         color: del.selected ? Theme.highlight : del.hovered ? Theme.hover : "transparent"
 
-        // nheko's unread indicator
+        // Unread indicator
         Rectangle {
             width: 3
             height: parent.height

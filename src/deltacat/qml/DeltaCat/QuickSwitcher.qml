@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Ctrl+K room switcher, like nheko's. Also picks the chat for an app's "send to chat".
+// Ctrl+K room switcher. Also picks the chat for an app's "send to chat".
 Popup {
     id: switcher
 

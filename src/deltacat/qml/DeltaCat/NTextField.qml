@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 
-// Text field with nheko's underline style.
+// Text field with an underline style.
 TextField {
     id: control
 

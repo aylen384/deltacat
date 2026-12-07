@@ -1,7 +1,7 @@
 pragma Singleton
 import QtQuick
 
-// Colors follow nheko's built-in "dark" and "light" themes.
+// Built-in "dark" and "light" color themes.
 QtObject {
     property bool dark: true
 
@@ -11,7 +11,7 @@ QtObject {
     readonly property color base: dark ? "#202228" : "#f2f2f2"
     readonly property color alternateBase: dark ? "#363b44" : "#eceef1"
     readonly property color hover: dark ? "#353a43" : "#f0f2f5"
-    // nheko: timeline uses palette.base, hovered messages palette.alternateBase.
+    // Timeline uses palette.base, hovered messages palette.alternateBase.
     readonly property color timeline: dark ? "#202228" : "#ffffff"
     readonly property color messageHover: dark ? "#2d3139" : "#eeeeee"
     readonly property color text: dark ? "#caccd1" : "#333333"
