@@ -208,6 +208,7 @@ ApplicationWindow {
                 SplitView.maximumWidth: 480
                 onStartChatRequested: inputDialog.ask(qsTr("Start new chat"), qsTr("Enter an email address or paste an invite link."), "alice@example.org", "", qsTr("Start chat"), text => Backend.startChat(text))
                 onCreateGroupRequested: inputDialog.ask(qsTr("Create new group"), qsTr("After creating the group, share its invite link (chat menu → Copy invite link) with the people you want to add."), qsTr("Group name"), "", qsTr("Create"), text => Backend.createGroup(text))
+                onCreateChannelRequested: inputDialog.ask(qsTr("Create new channel"), qsTr("Only you can post in a channel; recipients can read but not reply, and don't see each other. After creating it, share its invite link (chat menu → Invite with QR code) with the people you want to reach."), qsTr("Channel name"), "", qsTr("Create"), text => Backend.createChannel(text))
                 onSearchRequested: quickSwitcher.open()
                 onQrRequested: win.showQrDialog(0)
                 onSettingsRequested: settingsDialog.show(0)
@@ -217,7 +218,7 @@ ApplicationWindow {
                     const acc = Backend.currentAccountId
                     confirmDialog.ask(qsTr("Remove profile"), qsTr("Remove the profile %1 and all its messages from this device? This can't be undone.").arg(Backend.selfInfo.name || ""), qsTr("Remove"), () => Backend.removeAccount(acc))
                 }
-                onDeleteChatRequested: chatId => confirmDialog.ask(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device? Groups and channels are left first, so the others see you're gone."), qsTr("Delete"), () => Backend.deleteChat(chatId))
+                onDeleteChatRequested: (chatId, kind) => win.confirmDeleteChat(chatId, kind)
             }
 
             Timeline {
@@ -226,6 +227,7 @@ ApplicationWindow {
                 SplitView.minimumWidth: 360
                 onTextDialogRequested: (title, text) => textDialog.show(title, text)
                 onConfirmRequested: (title, text, action, callback, destructive) => confirmDialog.ask(title, text, action, callback, destructive)
+                onDeleteChatRequested: (chatId, kind) => win.confirmDeleteChat(chatId, kind)
             }
         }
     }
@@ -276,6 +278,16 @@ ApplicationWindow {
     function qrDialog() {
         qrDialogLoader.active = true
         return qrDialogLoader.item
+    }
+
+    // kind: Backend's deleteKind – "channel" (own channel), "leave" (left first) or "".
+    function confirmDeleteChat(chatId, kind) {
+        if (kind === "channel")
+            confirmDialog.ask(qsTr("Delete channel"), qsTr("Delete this channel and all its messages from this device? You can't post to it any more; recipients keep the messages they already received."), qsTr("Delete channel"), () => Backend.deleteChat(chatId))
+        else if (kind === "leave")
+            confirmDialog.ask(qsTr("Delete and leave chat"), qsTr("Leave this chat and delete it and all its messages from this device? The others see that you're gone."), qsTr("Delete and leave"), () => Backend.deleteChat(chatId))
+        else
+            confirmDialog.ask(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device?"), qsTr("Delete"), () => Backend.deleteChat(chatId))
     }
 
     function showQrDialog(tab) {

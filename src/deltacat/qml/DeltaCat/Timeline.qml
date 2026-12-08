@@ -15,6 +15,7 @@ Rectangle {
 
     signal textDialogRequested(string title, string text)
     signal confirmRequested(string title, string text, string action, var callback, bool destructive)
+    signal deleteChatRequested(int chatId, string kind)
 
     color: Theme.window
 
@@ -81,7 +82,10 @@ Rectangle {
     }
 
     function confirmLeave() {
-        confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
+        if (Backend.chatInfo.isChannel)
+            confirmRequested(qsTr("Leave channel"), qsTr("Leave this channel? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
+        else
+            confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
     }
 
     function confirmDelete(msgId, forAll) {
@@ -222,10 +226,7 @@ Rectangle {
         TopBar {
             Layout.fillWidth: true
             onEncryptionInfoRequested: tl.textDialogRequested(qsTr("Encryption info"), Backend.encryptionInfo())
-            onDeleteChatRequested: {
-                const chatId = Backend.currentChatId
-                tl.confirmRequested(qsTr("Delete chat"), qsTr("Delete this chat and all its messages from this device? Groups and channels are left first, so the others see you're gone."), qsTr("Delete"), () => Backend.deleteChat(chatId), true)
-            }
+            onDeleteChatRequested: tl.deleteChatRequested(Backend.currentChatId, Backend.chatInfo.deleteKind || "")
             onMembersRequested: groupDialog.open()
             onUserRequested: contactId => userDialog.show(contactId)
             onLeaveGroupRequested: tl.confirmLeave()
@@ -441,6 +442,7 @@ Rectangle {
         onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         onAvatarRequested: (path, name) => tl.openAvatar(path, name)
         onLeaveRequested: tl.confirmLeave()
+        onDeleteRequested: tl.deleteChatRequested(Backend.currentChatId, "channel")
     }
 
     MediaDialog {

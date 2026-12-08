@@ -7,8 +7,9 @@ Rectangle {
 
     signal startChatRequested
     signal createGroupRequested
+    signal createChannelRequested
     signal removeAccountRequested
-    signal deleteChatRequested(int chatId)
+    signal deleteChatRequested(int chatId, string kind)
     signal searchRequested
     signal qrRequested
     signal settingsRequested
@@ -190,10 +191,11 @@ Rectangle {
             }
 
             delegate: RoomDelegate {
-                onContextMenuRequested: (chatId, muted, pinned) => {
+                onContextMenuRequested: (chatId, muted, pinned, deleteKind) => {
                     roomMenu.chatId = chatId
                     roomMenu.muted = muted
                     roomMenu.pinned = pinned
+                    roomMenu.deleteKind = deleteKind
                     roomMenu.popup()
                 }
             }
@@ -215,6 +217,7 @@ Rectangle {
             property int chatId
             property bool muted
             property bool pinned
+            property string deleteKind
 
             NMenuItem {
                 text: roomMenu.pinned ? qsTr("Unpin") : qsTr("Pin")
@@ -230,9 +233,9 @@ Rectangle {
             }
             MenuSeparator {}
             NMenuItem {
-                text: qsTr("Delete chat")
+                text: roomMenu.deleteKind === "channel" ? qsTr("Delete channel") : roomMenu.deleteKind === "leave" ? qsTr("Delete and leave chat") : qsTr("Delete chat")
                 destructive: true
-                onTriggered: root.deleteChatRequested(roomMenu.chatId)
+                onTriggered: root.deleteChatRequested(roomMenu.chatId, roomMenu.deleteKind)
             }
         }
 
@@ -293,6 +296,10 @@ Rectangle {
             NMenuItem {
                 text: qsTr("Create new group")
                 onTriggered: root.createGroupRequested()
+            }
+            NMenuItem {
+                text: qsTr("Create new channel")
+                onTriggered: root.createChannelRequested()
             }
             NMenuItem {
                 text: qsTr("Show my invite code")

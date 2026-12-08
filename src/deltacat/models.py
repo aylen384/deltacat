@@ -93,7 +93,7 @@ class AccountsModel(SyncListModel):
 
 class ChatsModel(SyncListModel):
     ROLES = """key chatId isArchiveLink name avatar color summary time unread muted pinned isGroup
-        isContactRequest msgState""".split()
+        deleteKind isContactRequest msgState""".split()
 
 
 class MessagesModel(SyncListModel):

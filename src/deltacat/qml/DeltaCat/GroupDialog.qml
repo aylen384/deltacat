@@ -22,6 +22,7 @@ ModalDialog {
     }
 
     signal leaveRequested
+    signal deleteRequested
     signal userRequested(int contactId)
     signal mediaRequested
     signal avatarRequested(string path, string name)
@@ -196,14 +197,15 @@ ModalDialog {
             }
 
             IconButton {
-                visible: dialog.canManage && dialog.info.isGroup
+                visible: !!dialog.info.canInvite
                 iconName: "link"
                 tip: qsTr("Invite with QR code")
                 onClicked: Backend.showGroupInvite()
             }
 
             IconButton {
-                visible: dialog.canManage
+                // Channel recipients can only join via the invite link.
+                visible: dialog.canManage && !dialog.isChannel
                 iconName: dialog.adding ? "close" : "personAdd"
                 tip: dialog.adding ? qsTr("Done adding") : qsTr("Add members")
                 onClicked: {
@@ -274,7 +276,10 @@ ModalDialog {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 color: Theme.buttonText
-                text: dialog.adding ? qsTr("No contacts to add. People need to have chatted with you (or scanned your invite link) before they can be added.") : dialog.members.length > 0 ? qsTr("No members match") : qsTr("No members")
+                text: dialog.adding ? qsTr("No contacts to add. People need to have chatted with you (or scanned your invite link) before they can be added.")
+                    : dialog.members.length > 0 ? qsTr("No members match")
+                    : dialog.isChannel && dialog.canManage ? qsTr("No recipients yet. Share the channel's invite link to let people join.")
+                    : qsTr("No members")
             }
         }
 
@@ -289,12 +294,22 @@ ModalDialog {
             }
 
             NButton {
-                visible: !!dialog.info.isGroup && !!dialog.info.selfInGroup
-                text: qsTr("Leave group")
+                visible: !!dialog.info.canLeave
+                text: dialog.isChannel ? qsTr("Leave channel") : qsTr("Leave group")
                 destructive: true
                 onClicked: {
                     dialog.close()
                     dialog.leaveRequested()
+                }
+            }
+
+            NButton {
+                visible: dialog.info.deleteKind === "channel"
+                text: qsTr("Delete channel")
+                destructive: true
+                onClicked: {
+                    dialog.close()
+                    dialog.deleteRequested()
                 }
             }
 

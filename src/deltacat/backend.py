@@ -92,6 +92,7 @@ ARCHIVE_LINK = {
     "muted": False,
     "pinned": False,
     "isGroup": False,
+    "deleteKind": "",
     "isContactRequest": False,
     "msgState": "",
 }
@@ -224,6 +225,16 @@ def chat_item(cid, it):
         "avatar": it.get("avatarPath") or "",
         "color": it.get("color") or LINK_COLOR,
     }
+
+
+def delete_kind(chat_type, self_in):
+    """How deleting a chat is presented: "channel" (your own channel), "leave" (a group or
+    channel you're still in, left first) or "" (just deleted)."""
+    if chat_type == "OutBroadcast":
+        return "channel"
+    if chat_type in ("Group", "InBroadcast") and self_in:
+        return "leave"
+    return ""
 
 
 def reply_item(msg_id, sender, color, text, full_text):
@@ -668,6 +679,7 @@ class Backend(QObject):
                         "muted": it.get("isMuted", False),
                         "pinned": it.get("isPinned", False),
                         "isGroup": it.get("isGroup", False),
+                        "deleteKind": delete_kind(it.get("chatType"), it.get("isSelfInGroup", False)),
                         "isContactRequest": it.get("isContactRequest", False),
                         "msgState": STATE_NAMES.get(it.get("summaryStatus"), ""),
                     }
@@ -726,6 +738,11 @@ class Backend(QObject):
             "color": chat.get("color") or LINK_COLOR,
             "type": chat_type,
             "isGroup": chat_type == "Group",
+            "isChannel": chat_type in ("OutBroadcast", "InBroadcast"),
+            "canInvite": chat.get("isEncrypted", False)
+            and ((chat_type == "Group" and self_in) or chat_type == "OutBroadcast"),
+            "canLeave": chat_type in ("Group", "InBroadcast") and self_in,
+            "deleteKind": delete_kind(chat_type, self_in),
             "isMulti": chat_type in MULTI_USER_CHATS,
             # Unencrypted ("ad hoc") groups can't be managed; see FullChat.isEncrypted.
             "canManage": chat.get("isEncrypted", False)
@@ -1593,6 +1610,18 @@ class Backend(QObject):
         self._open_new_chat(chat)
         return ""
 
+    @Slot(str, result=str)
+    def createChannel(self, name):
+        name = name.strip()
+        if not name:
+            return "Enter a channel name"
+        try:
+            chat = self._rpc.create_broadcast(self._acc, name)
+        except Exception as e:
+            return error_text(e)
+        self._open_new_chat(chat)
+        return ""
+
     def _contact_item(self, c):
         return {
             "contactId": c.get("id"),
@@ -1873,11 +1902,12 @@ class Backend(QObject):
 
     @Slot()
     def showGroupInvite(self):
-        """Invite QR code + link for the current group (opens the QR dialog)."""
+        """Invite QR code + link for the current group or channel (opens the QR dialog)."""
+        kind = "channel" if self._chat_info.get("type") == "OutBroadcast" else "group"
         self._show_invite(
             self._chat,
             f"Invite to {self._chat_info.get('name', '')}",
-            "Anyone who scans this code or opens the link joins the group.",
+            f"Anyone who scans this code or opens the link joins the {kind}.",
         )
 
     @Slot()

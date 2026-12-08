@@ -16,10 +16,11 @@ ItemDelegate {
     required property int unread
     required property bool muted
     required property bool pinned
+    required property string deleteKind
     required property bool isContactRequest
     required property string msgState
 
-    signal contextMenuRequested(int chatId, bool muted, bool pinned)
+    signal contextMenuRequested(int chatId, bool muted, bool pinned, string deleteKind)
 
     readonly property bool selected: chatId === Backend.currentChatId
     readonly property color textColor: selected ? Theme.highlightedText : Theme.text
@@ -165,6 +166,6 @@ ItemDelegate {
 
     TapHandler {
         acceptedButtons: Qt.RightButton
-        onTapped: if (!del.isArchiveLink) del.contextMenuRequested(del.chatId, del.muted, del.pinned)
+        onTapped: if (!del.isArchiveLink) del.contextMenuRequested(del.chatId, del.muted, del.pinned, del.deleteKind)
     }
 }

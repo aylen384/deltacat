@@ -125,7 +125,7 @@ Rectangle {
         id: chatMenu
 
         NMenuItem {
-            text: !root.info.isMulti ? qsTr("Contact info") : root.info.type === "OutBroadcast" || root.info.type === "InBroadcast" ? qsTr("Channel settings") : qsTr("Group settings")
+            text: !root.info.isMulti ? qsTr("Contact info") : root.info.isChannel ? qsTr("Channel settings") : qsTr("Group settings")
             visible: root.clickable
             onTriggered: root.openDetails()
         }
@@ -135,7 +135,7 @@ Rectangle {
         }
         NMenuItem {
             text: qsTr("Invite with QR code")
-            visible: !!root.info.isGroup && !!root.info.selfInGroup && !!root.info.isEncrypted
+            visible: !!root.info.canInvite
             onTriggered: Backend.showGroupInvite()
         }
         NMenuItem {
@@ -156,13 +156,13 @@ Rectangle {
         }
         MenuSeparator {}
         NMenuItem {
-            text: qsTr("Leave group")
+            text: root.info.isChannel ? qsTr("Leave channel") : qsTr("Leave group")
             destructive: true
-            visible: !!root.info.isGroup && !!root.info.selfInGroup
+            visible: !!root.info.canLeave
             onTriggered: root.leaveGroupRequested()
         }
         NMenuItem {
-            text: qsTr("Delete chat")
+            text: root.info.deleteKind === "channel" ? qsTr("Delete channel") : root.info.deleteKind === "leave" ? qsTr("Delete and leave chat") : qsTr("Delete chat")
             destructive: true
             onTriggered: root.deleteChatRequested()
         }
