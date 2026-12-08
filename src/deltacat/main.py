@@ -4,10 +4,9 @@ import signal
 import sys
 from urllib.parse import unquote
 
-from PySide6.QtCore import QByteArray, QElapsedTimer, QEventLoop, QLoggingCategory, QRectF, Qt, QTimer, qInstallMessageHandler
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter
+from PySide6.QtCore import QElapsedTimer, QEventLoop, QLoggingCategory, QRectF, QTimer, qInstallMessageHandler
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
-from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
@@ -17,73 +16,54 @@ from .avatars import circle_image
 from .backend import Backend
 from .filedialog import NativeFileDialog
 from .qr import QrScanner
-from .qrimage import QrProvider
-from .tray import Tray
+from .qrimage import ImageProvider, QrProvider
+from .tray import LOGO, Tray, raise_window
+from .util import antialiased_painter, data_dirs, transparent_image
 from .webxdc import register_scheme as register_webxdc_scheme
 from .webxdc import set_color_scheme as set_webxdc_color_scheme
 from .instance import InstanceServer, forward_to_running
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICON_DIR = os.path.join(HERE, "icons")
-DEFAULT_ACCOUNTS_DIR = os.path.join(
-    os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "deltacat", "accounts"
-)
+DEFAULT_ACCOUNTS_DIR = os.path.join(data_dirs()[0], "deltacat", "accounts")
 
 
-def _set_size(size, w, h):
-    if size is not None:
-        try:
-            size.setWidth(w)
-            size.setHeight(h)
-        except AttributeError:
-            pass
-
-
-class AvatarProvider(QQuickImageProvider):
+class AvatarProvider(ImageProvider):
     """image://avatar/<path> - the image cropped to a circle."""
-
-    def __init__(self):
-        super().__init__(QQuickImageProvider.ImageType.Image)
 
     def requestImage(self, id_, size, requested):
         s = requested.width() if requested.width() > 0 else 128
         out = circle_image(unquote(id_), s)
         if not out.isNull():
-            _set_size(size, s, s)
+            self.set_size(size, s, s)
         return out
 
 
-class IconProvider(QQuickImageProvider):
+class IconProvider(ImageProvider):
     """image://icon/<name>/<rrggbb> - a material icon in the given color."""
 
     def __init__(self):
-        super().__init__(QQuickImageProvider.ImageType.Image)
+        super().__init__()
         self._renderers = {}
 
     def _renderer(self, name):
-        r = self._renderers.get(name)
-        if r is None:
+        if name not in self._renderers:
             path = os.path.join(ICON_DIR, f"{name}.svg")
-            if not os.path.isfile(path):
-                path = os.path.join(ICON_DIR, "help.svg")
-            r = QSvgRenderer(path)
-            self._renderers[name] = r
-        return r
+            self._renderers[name] = QSvgRenderer(path if os.path.isfile(path) else os.path.join(ICON_DIR, "help.svg"))
+        return self._renderers[name]
 
     def requestImage(self, id_, size, requested):
         name, _, color = unquote(id_).partition("/")
         color = QColor("#" + color.lstrip("#")) if color else QColor("white")
         w = requested.width() if requested.width() > 0 else 48
         h = requested.height() if requested.height() > 0 else w
-        img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
-        img.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(img)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        img = transparent_image(w, h)
+        painter = antialiased_painter(img)
         self._renderer(name).render(painter, QRectF(0, 0, w, h))
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
         painter.fillRect(img.rect(), color)
         painter.end()
-        _set_size(size, w, h)
+        self.set_size(size, w, h)
         return img
 
 
@@ -107,14 +87,14 @@ def main():
     accounts_dir = args.accounts_dir
 
     try:
-        # Calls and webxdc apps use QtWebEngine; it must be initialized before the app
-        # object, and the apps' URL scheme registered before that.
+        # Calls and webxdc use QtWebEngine: initialize it (after registering the apps'
+        # URL scheme) before the app object.
         from PySide6.QtWebEngineQuick import QtWebEngineQuick
 
         register_webxdc_scheme()
         set_webxdc_color_scheme()
-        # Chromium logs harmless "errors", e.g. for every call the other side hangs up
-        # ("DataChannel error: User-Initiated Abort"). Set --log-level yourself to see them.
+        # Hide Chromium's harmless "errors" (e.g. "DataChannel error" on every hang-up)
+        # unless --log-level is set.
         flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
         if "--log-level" not in flags:
             os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = f"{flags} --log-level=3".strip()
@@ -123,26 +103,22 @@ def main():
         pass
 
     QQuickStyle.setStyle("Basic")
-    # QtMultimedia (sounds, QR camera) doesn't need FFmpeg's hardware video devices;
-    # probing them prints driver errors such as "Failed to open VDPAU backend". An empty
-    # list means none (unknown names would print a warning of their own).
+    # Don't let FFmpeg probe hardware video devices (driver errors like "Failed to open
+    # VDPAU backend"); an empty list means none.
     for var in ("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "QT_FFMPEG_ENCODING_HW_DEVICE_TYPES"):
         os.environ.setdefault(var, "")
     # FFmpeg's version banner and file info for every sound (QT_LOGGING_RULES still wins).
     QLoggingCategory.setFilterRules("qt.multimedia.ffmpeg*=false")
-    # QApplication (not QGuiApplication) is needed for the system tray icon.
+    # QApplication (not QGuiApplication) for the system tray icon.
     app = QApplication([sys.argv[0], *qt_args])
-    # Lower-case names: settings go to ~/.config/deltacat/deltacat.conf, like the
-    # accounts (~/.local/share/deltacat) and cache (~/.cache/deltacat) folders.
+    # Lower-case names: settings go to ~/.config/deltacat/deltacat.conf.
     app.setApplicationName("deltacat")
     app.setOrganizationName("deltacat")
     app.setApplicationDisplayName("DeltaCat")
     # Only claim a desktop file name if one is installed; the XDG portal complains otherwise.
-    data_dirs = [os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))]
-    data_dirs += os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
-    if any(os.path.exists(os.path.join(d, "applications", "deltacat.desktop")) for d in data_dirs):
+    if any(os.path.exists(os.path.join(d, "applications", "deltacat.desktop")) for d in data_dirs()):
         app.setDesktopFileName("deltacat")
-    app.setWindowIcon(QIcon(os.path.join(HERE, "qml", "DeltaCat", "deltacat.svg")))
+    app.setWindowIcon(QIcon(LOGO))
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     # Let the Python interpreter run regularly so Ctrl+C is handled.
     sigint_timer = QTimer(interval=250)
@@ -173,16 +149,10 @@ def main():
         return 1
 
     window = engine.rootObjects()[0]
-    tray = None
-    if QSystemTrayIcon.isSystemTrayAvailable():
-        tray = Tray(backend, window)
+    tray = Tray(backend, window) if QSystemTrayIcon.isSystemTrayAvailable() else None
 
     def activate(link):
-        if window.visibility() in (window.Visibility.Minimized, window.Visibility.Hidden):
-            window.showNormal()
-        window.show()
-        window.raise_()
-        window.requestActivate()
+        raise_window(window)
         if link:
             backend.openUrl(link)
 
@@ -192,9 +162,8 @@ def main():
 
     app.aboutToQuit.connect(backend.shutdown)
     ret = app.exec()
-    # Images still loading in the background when the window closes would finish after
-    # their items are gone ("QQuickPixmap: connectFinished() called when not loading").
-    # Let them complete first, and drop that harmless warning during shutdown.
+    # Let images still loading finish before their items are gone, and drop the harmless
+    # "QQuickPixmap: connectFinished() called when not loading" warning meanwhile.
     previous_handler = qInstallMessageHandler(None)
 
     def shutdown_messages(mode, context, message):
@@ -210,8 +179,6 @@ def main():
     deadline.start()
     while deadline.elapsed() < 150:
         app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
-    # Destroy the QML scene before the backend it binds to; otherwise bindings
-    # re-evaluate against a deleted Backend and spam TypeErrors on exit.
+    # Destroy the QML scene before the backend, or bindings spam TypeErrors on exit.
     del tray, engine, instance
     return ret
-

@@ -1,11 +1,11 @@
 import QtQuick
 import DeltaCat.Native
 
-// File dialog using Qt's file chooser (QFileDialog, see filedialog.py).
+// Qt's file chooser (QFileDialog, see filedialog.py).
 Item {
     id: root
 
-    // Never takes space: layouts skip invisible items (the dialogs are separate windows).
+    // Layouts skip invisible items; the dialog is a separate window.
     visible: false
 
     property string title

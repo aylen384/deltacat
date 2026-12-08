@@ -2,9 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The chat's pinned messages, below the top bar. It shows the newest one; clicking it
-// jumps to that message and moves on to the next older one (wrapping around), so the
-// banner and the timeline go the same direction. The list button shows them all.
+// The chat's pinned messages, below the top bar. Shows the newest; clicking jumps to it
+// and moves on to the next older one (wrapping around). The list button shows them all.
 Rectangle {
     id: bar
 
@@ -12,13 +11,14 @@ Rectangle {
     readonly property int count: pinned.length
     // Index (oldest first) of the message shown in the banner.
     property int current: -1
-    // Kept apart from `shown`, to find the message again when the list changes.
+    // To find the shown message again when the list changes.
     property int shownMsgId: 0
-    // The pinned messages seen before (to notice newly pinned ones); empty after switching chats.
+    // Pinned messages seen before (to notice new ones); empty after switching chats.
     property var knownIds: []
     property bool listOpen: false
     readonly property var shown: current >= 0 && current < count ? pinned[current] : null
     readonly property bool canUnpin: !!Backend.chatInfo.canSend
+    readonly property int segments: Math.min(count, 6)
 
     signal jumpRequested(int msgId)
 
@@ -39,6 +39,14 @@ Rectangle {
         listOpen = false
         jumpRequested(pinned[i].msgId)
         setCurrent((i - 1 + pinned.length) % pinned.length)
+    }
+
+    function openMenu(anchor) {
+        pinMenu.msgId = shownMsgId
+        if (anchor)
+            pinMenu.popup(anchor, anchor.width - pinMenu.width, anchor.height)
+        else
+            pinMenu.popup()
     }
 
     // Keeps showing the same message when others are (un)pinned; a newly pinned one is shown.
@@ -84,10 +92,7 @@ Rectangle {
 
     TapHandler {
         acceptedButtons: Qt.RightButton
-        onTapped: {
-            pinMenu.msgId = bar.shownMsgId
-            pinMenu.popup()
-        }
+        onTapped: bar.openMenu(null)
     }
 
     RowLayout {
@@ -96,63 +101,34 @@ Rectangle {
         anchors.rightMargin: Theme.paddingMedium
         spacing: Theme.paddingMedium
 
-        // One segment per pinned message, the shown one highlighted (like the scrollbar
-        // of the list it stands for: the newest at the bottom).
+        // One segment per pinned message (up to 6 around the shown one), the newest at the bottom.
         Column {
             Layout.preferredWidth: 3
             Layout.preferredHeight: 36
             spacing: 2
-            visible: bar.count > 1
 
             Repeater {
-                model: Math.min(bar.count, 6)
+                model: bar.segments
 
                 Rectangle {
                     required property int index
 
-                    // With many messages the segments stand for the newest ones around the shown one.
                     readonly property int first: Math.max(0, Math.min(bar.current - 2, bar.count - 6))
 
                     width: 3
-                    height: (36 - 2 * (Math.min(bar.count, 6) - 1)) / Math.min(bar.count, 6)
+                    height: (36 - 2 * (bar.segments - 1)) / bar.segments
                     radius: 1
                     color: first + index === bar.current ? Theme.highlight : Qt.alpha(Theme.highlight, 0.35)
                 }
             }
         }
 
-        Rectangle {
-            Layout.preferredWidth: 3
-            Layout.preferredHeight: 36
-            visible: bar.count === 1
-            radius: 1
-            color: Theme.highlight
-        }
-
-        Image {
-            Layout.preferredWidth: 36
-            Layout.preferredHeight: 36
-            visible: !!bar.shown && (bar.shown.thumbnail !== "" || bar.shown.webxdcIcon !== "")
-            source: bar.shown ? bar.shown.thumbnail || bar.shown.webxdcIcon : ""
-            sourceSize: Qt.size(72, 72)
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-        }
-
-        Rectangle {
-            Layout.preferredWidth: 36
-            Layout.preferredHeight: 36
-            visible: !!bar.shown && bar.shown.viewType === "Webxdc" && bar.shown.webxdcIcon === ""
+        MediaIcon {
+            visible: !!bar.shown && (source !== "" || bar.shown.viewType === "Webxdc")
+            size: 36
             radius: 6
-            color: Theme.highlight
-
-            Icon {
-                anchors.centerIn: parent
-                width: 22
-                height: 22
-                color: "white"
-                iconName: "apps"
-            }
+            iconName: "apps"
+            source: bar.shown ? bar.shown.thumbnail || bar.shown.webxdcIcon : ""
         }
 
         ColumnLayout {
@@ -197,10 +173,7 @@ Rectangle {
             id: moreButton
             iconName: "more"
             tip: qsTr("Options")
-            onClicked: {
-                pinMenu.msgId = bar.shownMsgId
-                pinMenu.popup(moreButton, moreButton.width - pinMenu.width, moreButton.height)
-            }
+            onClicked: bar.openMenu(moreButton)
         }
     }
 
@@ -220,103 +193,78 @@ Rectangle {
         }
     }
 
-    Rectangle {
-        id: dropdown
+    DropdownList {
         visible: bar.listOpen && bar.count > 0
-        x: Theme.paddingLarge
-        y: bar.height
-        width: bar.width - 2 * Theme.paddingLarge
-        height: Math.min(list.contentHeight, 6 * 56) + 8
-        radius: 6
-        color: Theme.window
-        border.color: Theme.separator
+        // Newest first.
+        model: bar.pinned.slice().reverse()
 
-        ListView {
-            id: list
-            anchors.fill: parent
-            anchors.margins: 4
-            clip: true
-            // Newest first.
-            model: bar.pinned.slice().reverse()
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
+        delegate: Rectangle {
+            id: entry
 
-            WheelScroll {
-                flickable: list
+            required property var modelData
+            required property int index
+
+            width: ListView.view.width
+            height: 56
+            radius: 4
+            color: entryHover.hovered ? Theme.hover : "transparent"
+
+            HoverHandler {
+                id: entryHover
+                cursorShape: Qt.PointingHandCursor
             }
 
-            delegate: Rectangle {
-                id: entry
+            TapHandler {
+                onTapped: bar.show(bar.count - 1 - entry.index)
+            }
 
-                required property var modelData
-                required property int index
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 4
+                spacing: Theme.paddingMedium
 
-                width: ListView.view.width
-                height: 56
-                radius: 4
-                color: entryHover.hovered ? Theme.hover : "transparent"
-
-                HoverHandler {
-                    id: entryHover
-                    cursorShape: Qt.PointingHandCursor
+                MediaIcon {
+                    visible: source !== ""
+                    size: 36
+                    source: entry.modelData.thumbnail || entry.modelData.webxdcIcon
                 }
 
-                TapHandler {
-                    onTapped: bar.show(bar.count - 1 - entry.index)
-                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 4
-                    spacing: Theme.paddingMedium
-
-                    Image {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        visible: source != ""
-                        source: entry.modelData.thumbnail || entry.modelData.webxdcIcon
-                        sourceSize: Qt.size(72, 72)
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                    }
-
-                    ColumnLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: 2
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: entry.modelData.senderName
-                            color: entry.modelData.senderColor
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: entry.modelData.summary
-                            color: Theme.text
-                            font.pointSize: Theme.fs(13)
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                            textFormat: Text.PlainText
-                        }
+                        text: entry.modelData.senderName
+                        color: entry.modelData.senderColor
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
                     }
 
-                    NButton {
-                        visible: entry.modelData.viewType === "Webxdc" && Backend.webxdc.available
-                        text: qsTr("Start")
-                        onClicked: Backend.webxdc.open(entry.modelData.msgId)
+                    Text {
+                        Layout.fillWidth: true
+                        text: entry.modelData.summary
+                        color: Theme.text
+                        font.pointSize: Theme.fs(13)
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        textFormat: Text.PlainText
                     }
+                }
 
-                    IconButton {
-                        visible: bar.canUnpin && entryHover.hovered
-                        iconName: "close"
-                        iconSize: 18
-                        tip: qsTr("Unpin")
-                        onClicked: Backend.setPinned(entry.modelData.msgId, false)
-                    }
+                NButton {
+                    visible: entry.modelData.viewType === "Webxdc" && Backend.webxdc.available
+                    text: qsTr("Start")
+                    onClicked: Backend.webxdc.open(entry.modelData.msgId)
+                }
+
+                IconButton {
+                    visible: bar.canUnpin && entryHover.hovered
+                    iconName: "close"
+                    iconSize: 18
+                    tip: qsTr("Unpin")
+                    onClicked: Backend.setPinned(entry.modelData.msgId, false)
                 }
             }
         }

@@ -4,16 +4,11 @@
   const config = /*CONFIG*/null;
 
   const ready = new Promise((resolve) => {
-    const start = () => new QWebChannel(qt.webChannelTransport, (channel) => resolve(channel.objects.dc));
-    if (window.qt && qt.webChannelTransport) start();
-    else {
-      const timer = setInterval(() => {
-        if (window.qt && qt.webChannelTransport) {
-          clearInterval(timer);
-          start();
-        }
-      }, 10);
-    }
+    const start = () => {
+      if (!(window.qt && qt.webChannelTransport)) return setTimeout(start, 10);
+      new QWebChannel(qt.webChannelTransport, (channel) => resolve(channel.objects.dc));
+    };
+    start();
   });
 
   const call = (name, ...args) => ready.then((dc) => new Promise((resolve) => dc[name](...args, resolve)));
@@ -24,6 +19,13 @@
     return btoa(s);
   };
   const fromBase64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const safely = (fn) => {
+    try {
+      fn();
+    } catch (e) {
+      console.error(e);
+    }
+  };
 
   // Status updates
   let listener = null;
@@ -43,13 +45,7 @@
           const updates = JSON.parse((await call("getUpdates", serial)) || "[]");
           for (const update of updates) {
             serial = Math.max(serial, update.serial);
-            if (listener) {
-              try {
-                listener(update);
-              } catch (e) {
-                console.error(e);
-              }
-            }
+            if (listener) safely(() => listener(update));
           }
         } while (again);
       } finally {
@@ -71,13 +67,7 @@
       if (listener) fetchUpdates();
     });
     dc.realtimeData.connect((data) => {
-      if (channel && channel.listener) {
-        try {
-          channel.listener(fromBase64(data));
-        } catch (e) {
-          console.error(e);
-        }
-      }
+      if (channel && channel.listener) safely(() => channel.listener(fromBase64(data)));
     });
     dc.filesImported.connect((id, json) => {
       const done = imports.get(id);

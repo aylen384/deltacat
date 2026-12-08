@@ -1,8 +1,7 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
-Popup {
+ModalDialog {
     id: dialog
 
     property string title
@@ -12,14 +11,7 @@ Popup {
     // Red action button, for things that can't be undone.
     property bool destructive: true
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(420, parent.width - 32)
-    modal: true
-    // Take keyboard focus so Esc closes the dialog right away.
-    onOpened: contentItem.forceActiveFocus()
-    focus: true
-    padding: 20
+    preferredWidth: 420
 
     function ask(title, text, action, callback, destructive = true) {
         dialog.title = title
@@ -30,23 +22,11 @@ Popup {
         open()
     }
 
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
-    }
-
     contentItem: ColumnLayout {
         spacing: 12
 
-        Text {
+        DialogTitle {
             text: dialog.title
-            color: Theme.text
-            font.pointSize: Theme.fs(18)
             font.weight: Font.DemiBold
         }
 
@@ -59,10 +39,7 @@ Popup {
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         }
 
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-
+        DialogButtons {
             NButton {
                 text: qsTr("Cancel")
                 primary: false

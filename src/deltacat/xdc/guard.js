@@ -13,25 +13,11 @@
   const weakSetHas = WeakSet.prototype.has;
   const weakSetAdd = WeakSet.prototype.add;
   const observed = new WeakSet();
-  const names = [
-    "RTCPeerConnection",
-    "webkitRTCPeerConnection",
-    "RTCDataChannel",
-    "RTCIceCandidate",
-    "RTCSessionDescription",
-    "RTCRtpSender",
-    "RTCRtpReceiver",
-    "RTCRtpTransceiver",
-    "RTCDtlsTransport",
-    "RTCIceTransport",
-    "RTCSctpTransport",
-    "RTCCertificate",
-    "RTCDTMFSender",
-    "RTCPeerConnectionIceEvent",
-    "RTCPeerConnectionIceErrorEvent",
-    "RTCTrackEvent",
-    "RTCDataChannelEvent",
-  ];
+  const names = ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceCandidate",
+    "RTCSessionDescription", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "RTCDtlsTransport",
+    "RTCIceTransport", "RTCSctpTransport", "RTCCertificate", "RTCDTMFSender", "RTCPeerConnectionIceEvent",
+    "RTCPeerConnectionIceErrorEvent", "RTCTrackEvent", "RTCDataChannelEvent"];
+  const frameTypes = ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"];
   // Methods and setters that can insert frames into a document.
   const hooks = [
     ["Node", ["appendChild", "insertBefore", "replaceChild"]],
@@ -50,7 +36,7 @@
     return !!d && !d.configurable && d.value === undefined;
   };
 
-  // Every frame below `w` (also through cross-origin frames, whose own copy of this
+  // Every frame below `w`, also through cross-origin frames (their own copy of this
   // script handles what this one can't reach).
   const sweep = (w) => {
     let n = 0;
@@ -78,28 +64,40 @@
     const proto = type && type.prototype;
     const d = proto && getOwnPropertyDescriptor(proto, prop);
     if (!d || !d.configurable) return;
-    if (typeof d.value === "function") {
-      const fn = d.value;
-      d.value = function () {
-        try {
-          return apply(fn, this, arguments);
-        } finally {
-          sweepAll();
-        }
-      };
-    } else if (d.set) {
-      const set = d.set;
-      d.set = function (v) {
-        try {
-          apply(set, this, [v]);
-        } finally {
-          sweepAll();
-        }
-      };
-    } else {
-      return;
-    }
+    const key = typeof d.value === "function" ? "value" : d.set ? "set" : null;
+    if (!key) return;
+    const fn = d[key];
+    d[key] = function () {
+      try {
+        return apply(fn, this, arguments);
+      } finally {
+        sweepAll();
+      }
+    };
     defineProperty(proto, prop, d);
+  };
+
+  // Lock the window reached through getter `prop` of a frame element (`toWindow` maps
+  // the getter's result to it).
+  const hookFrameGetter = (proto, prop, toWindow) => {
+    const d = getOwnPropertyDescriptor(proto, prop);
+    if (!d || !d.get || !d.configurable) return;
+    const get = d.get;
+    defineProperty(proto, prop, {
+      __proto__: null,
+      configurable: false,
+      enumerable: d.enumerable,
+      get() {
+        const v = apply(get, this, []);
+        const w = toWindow(v);
+        if (w) {
+          try {
+            guard(w);
+          } catch (e) {}
+        }
+        return v;
+      },
+    });
   };
 
   const observe = (w) => {
@@ -129,47 +127,12 @@
       }
     }
     // Frame elements: lock the frame's window when the app gets hold of it.
-    const types = ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"];
-    for (let i = 0; i < types.length; i++) {
-      const type = w[types[i]];
+    for (let i = 0; i < frameTypes.length; i++) {
+      const type = w[frameTypes[i]];
       if (!type) continue;
       const proto = type.prototype;
-      const win = getOwnPropertyDescriptor(proto, "contentWindow");
-      if (win && win.get && win.configurable) {
-        const get = win.get;
-        defineProperty(proto, "contentWindow", {
-          __proto__: null,
-          configurable: false,
-          enumerable: win.enumerable,
-          get() {
-            const cw = apply(get, this, []);
-            if (cw) {
-              try {
-                guard(cw);
-              } catch (e) {}
-            }
-            return cw;
-          },
-        });
-      }
-      const docDesc = getOwnPropertyDescriptor(proto, "contentDocument");
-      if (docDesc && docDesc.get && docDesc.configurable) {
-        const get = docDesc.get;
-        defineProperty(proto, "contentDocument", {
-          __proto__: null,
-          configurable: false,
-          enumerable: docDesc.enumerable,
-          get() {
-            const d = apply(get, this, []);
-            if (d && d.defaultView) {
-              try {
-                guard(d.defaultView);
-              } catch (e) {}
-            }
-            return d;
-          },
-        });
-      }
+      hookFrameGetter(proto, "contentWindow", (cw) => cw);
+      hookFrameGetter(proto, "contentDocument", (d) => d && d.defaultView);
     }
     observe(w);
   }

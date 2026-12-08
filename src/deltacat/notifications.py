@@ -34,6 +34,13 @@ def _proxy():
     return _bus
 
 
+def _call(bus, method, params, reply_type=None):
+    name = "org.freedesktop.Notifications"
+    return bus.call_sync(
+        name, "/org/freedesktop/Notifications", name, method, params, reply_type, Gio.DBusCallFlags.NONE, 2000, None
+    )
+
+
 def notify(title, body, icon="", urgency=URGENCY_NORMAL, timeout_ms=-1, silent=False):
     """Show a notification; returns its id (0 if it can't be closed later)."""
     bus = _proxy()
@@ -42,26 +49,13 @@ def notify(title, body, icon="", urgency=URGENCY_NORMAL, timeout_ms=-1, silent=F
             hints = {"urgency": GLib.Variant("y", urgency), "desktop-entry": GLib.Variant("s", "deltacat")}
             if silent:
                 hints["suppress-sound"] = GLib.Variant("b", True)
-            res = bus.call_sync(
-                "org.freedesktop.Notifications",
-                "/org/freedesktop/Notifications",
-                "org.freedesktop.Notifications",
-                "Notify",
-                GLib.Variant("(susssasa{sv}i)", ("DeltaCat", 0, icon or "", title, body, [], hints, timeout_ms)),
-                GLib.VariantType("(u)"),
-                Gio.DBusCallFlags.NONE,
-                2000,
-                None,
-            )
-            return res.unpack()[0]
+            params = GLib.Variant("(susssasa{sv}i)", ("DeltaCat", 0, icon or "", title, body, [], hints, timeout_ms))
+            return _call(bus, "Notify", params, GLib.VariantType("(u)")).unpack()[0]
         except GLib.Error as e:
             logging.warning("notification failed: %s", e.message)
     if shutil.which("notify-send"):
-        cmd = ["notify-send", "-a", "DeltaCat", "-u", "critical" if urgency == URGENCY_CRITICAL else "normal", title, body]
-        if silent:
-            cmd[1:1] = ["-h", "boolean:suppress-sound:true"]
-        if icon:
-            cmd[1:1] = ["-i", icon]
+        cmd = ["notify-send", *(["-i", icon] if icon else []), *(["-h", "boolean:suppress-sound:true"] if silent else [])]
+        cmd += ["-a", "DeltaCat", "-u", "critical" if urgency == URGENCY_CRITICAL else "normal", title, body]
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 0
 
@@ -72,16 +66,6 @@ def close(notification_id):
     if not notification_id or bus is None:
         return
     try:
-        bus.call_sync(
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            "CloseNotification",
-            GLib.Variant("(u)", (notification_id,)),
-            None,
-            Gio.DBusCallFlags.NONE,
-            2000,
-            None,
-        )
+        _call(bus, "CloseNotification", GLib.Variant("(u)", (notification_id,)))
     except GLib.Error as e:
         logging.warning("closing notification failed: %s", e.message)

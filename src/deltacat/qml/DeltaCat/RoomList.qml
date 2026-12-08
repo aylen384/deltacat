@@ -17,11 +17,17 @@ Rectangle {
 
     color: Theme.window
 
+    component Separator: Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 1
+        color: Theme.separator
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // Own profile. Clicking it opens the profile settings.
+        // Own profile; clicking it opens the profile settings.
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
@@ -29,7 +35,7 @@ Rectangle {
 
             Item {
                 anchors.fill: parent
-                // Leave the menu button out.
+                // Without the menu button.
                 anchors.rightMargin: Theme.paddingMedium + profileButton.width + Theme.paddingSmall
 
                 HoverHandler {
@@ -132,13 +138,8 @@ Rectangle {
             }
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: Theme.separator
-        }
+        Separator {}
 
-        // Archive header
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
@@ -178,7 +179,7 @@ Rectangle {
                 flickable: list
             }
 
-            // Keep the selected chat visible, e.g. when switching with Ctrl+PgUp/PgDown.
+            // Keep the selected chat visible (e.g. Ctrl+PgUp/PgDown).
             Connections {
                 target: Backend
                 function onChatChanged() {
@@ -235,16 +236,11 @@ Rectangle {
             }
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: Theme.separator
-        }
+        Separator {}
 
-        // Room list footer.
+        // Footer, as high as the message input bar next to it.
         RowLayout {
             Layout.fillWidth: true
-            // Same height as the message input bar next to it.
             Layout.preferredHeight: Theme.bottomBarHeight
             Layout.leftMargin: Theme.paddingMedium
             Layout.rightMargin: Theme.paddingMedium
@@ -252,28 +248,24 @@ Rectangle {
             IconButton {
                 id: addButton
                 iconName: "add"
-                iconSize: 20
                 tip: qsTr("Start a new chat")
                 onClicked: addMenu.popup(addButton, 0, -addMenu.implicitHeight)
             }
 
             IconButton {
                 iconName: "search"
-                iconSize: 20
                 tip: qsTr("Search chats (Ctrl+K)")
                 onClicked: root.searchRequested()
             }
 
             IconButton {
                 iconName: "qr"
-                iconSize: 20
                 tip: qsTr("QR code: show your invite or scan one")
                 onClicked: root.qrRequested()
             }
 
             IconButton {
                 iconName: "apps"
-                iconSize: 20
                 tip: qsTr("Apps & media of all chats")
                 onClicked: root.allMediaRequested()
             }

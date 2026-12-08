@@ -7,14 +7,28 @@ Rectangle {
 
     property int highlightedMsgId: 0
     property int menuMsgId: 0
-    // The search match shown in the timeline (stays highlighted while searching).
+    // The search match shown in the timeline (highlighted while searching).
     readonly property int searchMsgId: searchBar.visible ? searchBar.currentMsgId : 0
     property int pendingScrollMsgId: 0
+    // The shared audio player (null until something was played).
+    readonly property var audio: audioLoader.item
 
     signal textDialogRequested(string title, string text)
     signal confirmRequested(string title, string text, string action, var callback, bool destructive)
 
     color: Theme.window
+
+    // Replaces the composer, with a separator on top.
+    component BottomBar: Rectangle {
+        Layout.fillWidth: true
+        color: Theme.window
+
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: Theme.separator
+        }
+    }
 
     // Scroll to a message of the current chat (loading older messages if needed).
     function scrollToMessage(msgId, highlight = true) {
@@ -40,8 +54,7 @@ Rectangle {
             scrollToMessage(msgId)
     }
 
-    // Ask where to save a message's file, or (msgId 0) a copy of the local file `path`,
-    // e.g. an avatar.
+    // Ask where to save a message's file, or (msgId 0) a copy of the local file `path`.
     function saveFile(msgId, fileName, path = "") {
         saveDialog.msgId = msgId
         saveDialog.sourcePath = path
@@ -67,6 +80,14 @@ Rectangle {
         picker.openFor(anchorItem, emoji => Backend.react(msgId, emoji), true)
     }
 
+    function confirmLeave() {
+        confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
+    }
+
+    function confirmDelete(msgId, forAll) {
+        confirmRequested(qsTr("Delete message"), forAll ? qsTr("Delete this message for everyone in the chat?") : qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(msgId, forAll), true)
+    }
+
     function openMessageInfo(msgId) {
         messageInfoDialog.show(msgId)
     }
@@ -78,10 +99,6 @@ Rectangle {
     // A contact shared in a message (vCard): add them and open the chat with them.
     function startVcardChat(msgId, name) {
         tl.confirmRequested(qsTr("Chat with %1?").arg(name || qsTr("this contact")), qsTr("The contact is added to your contacts and the chat with them is opened."), qsTr("Start chat"), () => Backend.openVcardChat(msgId), false)
-    }
-
-    function openGroupDialog() {
-        groupDialog.open()
     }
 
     // Images of `chatId` (0: all chats; default: the current chat) can be stepped through.
@@ -101,17 +118,17 @@ Rectangle {
         imageViewer.show(url, [{ file: url, postedBy: name, path: path, fileName: base + ext }], false, 0)
     }
 
-    // The shared audio player (null until something was played).
-    readonly property var audio: audioLoader.item
+    function player() {
+        audioLoader.active = true
+        return audioLoader.item
+    }
 
     function toggleAudio(msgId, url) {
-        audioLoader.active = true
-        audioLoader.item.toggle(msgId, url)
+        player().toggle(msgId, url)
     }
 
     function seekAudio(msgId, url, ms) {
-        audioLoader.active = true
-        audioLoader.item.seek(msgId, url, ms)
+        player().seek(msgId, url, ms)
     }
 
     Loader {
@@ -131,8 +148,7 @@ Rectangle {
         onTriggered: tl.highlightedMsgId = 0
     }
 
-    // Positions after the view has handled model changes (and once more after the
-    // delegates around the target got their real heights).
+    // Runs after the view handled model changes, and again once the delegates got their heights.
     Timer {
         id: scrollTimer
 
@@ -156,6 +172,7 @@ Rectangle {
             tl.showMessage(chatId, msgId)
         }
         function onChatChanged() {
+            messageView.stick = true
             if (tl.audio)
                 tl.audio.stop()
         }
@@ -211,7 +228,7 @@ Rectangle {
             }
             onMembersRequested: groupDialog.open()
             onUserRequested: contactId => userDialog.show(contactId)
-            onLeaveGroupRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
+            onLeaveGroupRequested: tl.confirmLeave()
             onSearchRequested: searchBar.visible ? searchBar.close() : searchBar.open()
             onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         }
@@ -266,13 +283,6 @@ Rectangle {
                 onCountChanged: if (stick) Qt.callLater(scrollToEnd)
                 onContentHeightChanged: if (stick) Qt.callLater(scrollToEnd)
 
-                Connections {
-                    target: Backend
-                    function onChatChanged() {
-                        messageView.stick = true
-                    }
-                }
-
                 header: Item {
                     height: 10
                 }
@@ -295,25 +305,14 @@ Rectangle {
                 }
             }
 
-            Rectangle {
-                id: jumpButton
+            CircleIcon {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: Theme.paddingLarge
-                width: 40
-                height: 40
-                radius: 20
-                color: Theme.highlight
                 visible: !messageView.atYEnd && messageView.count > 0
                 opacity: jumpHover.hovered ? 1 : 0.85
-
-                Icon {
-                    anchors.centerIn: parent
-                    iconName: "down"
-                    width: 26
-                    height: 26
-                    color: "white"
-                }
+                iconName: "down"
+                iconSize: 26
 
                 HoverHandler {
                     id: jumpHover
@@ -354,17 +353,9 @@ Rectangle {
         }
 
         // Contact request, shown instead of the composer.
-        Rectangle {
-            Layout.fillWidth: true
+        BottomBar {
             Layout.preferredHeight: requestColumn.implicitHeight + 32
             visible: !!Backend.chatInfo.isContactRequest
-            color: Theme.window
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.separator
-            }
 
             Column {
                 id: requestColumn
@@ -402,17 +393,9 @@ Rectangle {
             }
         }
 
-        Rectangle {
-            Layout.fillWidth: true
+        BottomBar {
             Layout.preferredHeight: 48
             visible: !Backend.chatInfo.isContactRequest && !Backend.chatInfo.canSend
-            color: Theme.window
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: Theme.separator
-            }
 
             Text {
                 anchors.centerIn: parent
@@ -457,14 +440,14 @@ Rectangle {
         onUserRequested: contactId => userDialog.show(contactId)
         onMediaRequested: tl.openMedia(Backend.currentChatId, Backend.chatInfo.name)
         onAvatarRequested: (path, name) => tl.openAvatar(path, name)
-        onLeaveRequested: tl.confirmRequested(qsTr("Leave group"), qsTr("Leave this group? You won't receive its messages any more."), qsTr("Leave"), () => Backend.leaveGroup(), true)
+        onLeaveRequested: tl.confirmLeave()
     }
 
     MediaDialog {
         id: mediaDialog
         onImageRequested: (url, msgId) => tl.openImage(url, mediaDialog.chatId, msgId)
         onSaveRequested: (msgId, fileName) => tl.saveFile(msgId, fileName)
-        onDeleteRequested: msgId => tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(msgId, false), true)
+        onDeleteRequested: msgId => tl.confirmDelete(msgId, false)
         onVcardRequested: (msgId, name) => {
             mediaDialog.close()
             tl.startVcardChat(msgId, name)
@@ -492,79 +475,75 @@ Rectangle {
         id: messageMenu
 
         property var msg: null
+        // Never null, for the bindings below.
+        readonly property var m: msg || ({})
 
         onClosed: tl.menuMsgId = 0
 
         NMenuItem {
             text: qsTr("React")
-            onTriggered: tl.openReactionPicker(messageMenu.msg.msgId, messageMenu.msg)
+            onTriggered: tl.openReactionPicker(messageMenu.m.msgId, messageMenu.msg)
         }
         NMenuItem {
             text: qsTr("Reply")
             visible: !!Backend.chatInfo.canSend
-            onTriggered: tl.replyTo(messageMenu.msg.msgId)
+            onTriggered: tl.replyTo(messageMenu.m.msgId)
         }
         NMenuItem {
             text: qsTr("Edit")
-            visible: !!messageMenu.msg && messageMenu.msg.canEdit && !!Backend.chatInfo.canSend
-            onTriggered: composer.startEdit(messageMenu.msg.msgId)
+            visible: !!messageMenu.m.canEdit && !!Backend.chatInfo.canSend
+            onTriggered: composer.startEdit(messageMenu.m.msgId)
         }
         NMenuItem {
-            text: !!messageMenu.msg && messageMenu.msg.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
-            visible: !!messageMenu.msg && !messageMenu.msg.isInfo && messageMenu.msg.viewType !== "Call"
-            onTriggered: Backend.requestForward(messageMenu.msg.msgId)
+            text: messageMenu.m.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
+            visible: !!messageMenu.msg && !messageMenu.m.isInfo && messageMenu.m.viewType !== "Call"
+            onTriggered: Backend.requestForward(messageMenu.m.msgId)
         }
         NMenuItem {
-            text: !!messageMenu.msg && messageMenu.msg.pinned ? qsTr("Unpin") : qsTr("Pin")
-            visible: !!messageMenu.msg && messageMenu.msg.canPin && !!Backend.chatInfo.canSend
-            onTriggered: Backend.setPinned(messageMenu.msg.msgId, !messageMenu.msg.pinned)
+            text: messageMenu.m.pinned ? qsTr("Unpin") : qsTr("Pin")
+            visible: !!messageMenu.m.canPin && !!Backend.chatInfo.canSend
+            onTriggered: Backend.setPinned(messageMenu.m.msgId, !messageMenu.m.pinned)
         }
         NMenuItem {
             text: qsTr("Copy text")
-            visible: !!messageMenu.msg && messageMenu.msg.plainText !== ""
-            onTriggered: Backend.copyText(messageMenu.msg.plainText)
+            visible: !!messageMenu.m.plainText
+            onTriggered: Backend.copyText(messageMenu.m.plainText)
         }
         NMenuItem {
             text: qsTr("Start app")
-            visible: !!messageMenu.msg && messageMenu.msg.viewType === "Webxdc" && Backend.webxdc.available
-            onTriggered: Backend.webxdc.open(messageMenu.msg.msgId)
+            visible: messageMenu.m.viewType === "Webxdc" && Backend.webxdc.available
+            onTriggered: Backend.webxdc.open(messageMenu.m.msgId)
         }
         NMenuItem {
             text: qsTr("Start chat")
-            visible: !!messageMenu.msg && messageMenu.msg.isVcard
-            onTriggered: tl.startVcardChat(messageMenu.msg.msgId, messageMenu.msg.vcardName)
+            visible: !!messageMenu.m.isVcard
+            onTriggered: tl.startVcardChat(messageMenu.m.msgId, messageMenu.m.vcardName)
         }
         NMenuItem {
             text: qsTr("Open file")
-            visible: !!messageMenu.msg && messageMenu.msg.file !== "" && messageMenu.msg.viewType !== "Webxdc"
-            onTriggered: Qt.openUrlExternally(messageMenu.msg.file)
+            visible: !!messageMenu.m.file && messageMenu.m.viewType !== "Webxdc"
+            onTriggered: Qt.openUrlExternally(messageMenu.m.file)
         }
         NMenuItem {
             text: qsTr("Save file as…")
-            visible: !!messageMenu.msg && messageMenu.msg.file !== ""
-            onTriggered: tl.saveFile(messageMenu.msg.msgId, messageMenu.msg.fileName)
+            visible: !!messageMenu.m.file
+            onTriggered: tl.saveFile(messageMenu.m.msgId, messageMenu.m.fileName)
         }
         NMenuItem {
             text: qsTr("Message info")
-            onTriggered: tl.openMessageInfo(messageMenu.msg.msgId)
+            onTriggered: tl.openMessageInfo(messageMenu.m.msgId)
         }
         MenuSeparator {}
         NMenuItem {
             text: qsTr("Delete for me")
             destructive: true
-            onTriggered: {
-                const id = messageMenu.msg.msgId
-                tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message on all your devices?"), qsTr("Delete"), () => Backend.deleteMessage(id, false), true)
-            }
+            onTriggered: tl.confirmDelete(messageMenu.m.msgId, false)
         }
         NMenuItem {
             text: qsTr("Delete for everyone")
             destructive: true
-            visible: !!messageMenu.msg && messageMenu.msg.outgoing
-            onTriggered: {
-                const id = messageMenu.msg.msgId
-                tl.confirmRequested(qsTr("Delete message"), qsTr("Delete this message for everyone in the chat?"), qsTr("Delete"), () => Backend.deleteMessage(id, true), true)
-            }
+            visible: !!messageMenu.m.outgoing
+            onTriggered: tl.confirmDelete(messageMenu.m.msgId, true)
         }
     }
 }

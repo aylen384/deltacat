@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // Profile settings, structured like Delta Chat Desktop / Android:
 // a section list on the left, the selected section's settings on the right.
-Popup {
+ModalDialog {
     id: dialog
 
     readonly property var s: Backend.settings
@@ -31,16 +31,11 @@ Popup {
         open()
     }
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(860, parent.width - 32)
-    height: Math.min(640, parent.height - 32)
-    modal: true
-    focus: true
+    preferredWidth: 860
+    height: fitHeight(640)
     padding: 0
 
     onOpened: {
-        contentItem.forceActiveFocus()
         s.reload()
         loadProfileFields()
         if (section === 6)
@@ -62,34 +57,6 @@ Popup {
             dialog.loadProfileFields()
             dialog.s.clearJob()
         }
-    }
-
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
-    }
-
-    // ------------------------------------------------------------------ building blocks
-
-    component SectionHeader: Text {
-        Layout.fillWidth: true
-        Layout.topMargin: 12
-        color: Theme.highlight
-        font.pointSize: Theme.fs(12)
-        font.weight: Font.Bold
-        font.capitalization: Font.AllUppercase
-    }
-
-    component Hint: Text {
-        Layout.fillWidth: true
-        color: Theme.buttonText
-        font.pointSize: Theme.fs(12)
-        wrapMode: Text.Wrap
     }
 
     component NSwitch: Switch {
@@ -125,13 +92,25 @@ Popup {
         }
     }
 
-    component SwitchRow: RowLayout {
-        id: switchRow
+    component BodyText: Text {
+        color: Theme.text
+        font.pointSize: Theme.fontSize
+    }
+
+    // Status or error line, hidden while empty.
+    component StatusHint: HintText {
+        property bool error
+
+        visible: text !== ""
+        color: error ? Theme.red : Theme.text
+    }
+
+    // Title and description, followed by a control.
+    component SettingRow: RowLayout {
+        id: settingRow
 
         property string title
         property string description
-        property bool checked
-        signal toggled(bool on)
 
         Layout.fillWidth: true
         spacing: 12
@@ -140,19 +119,24 @@ Popup {
             Layout.fillWidth: true
             spacing: 2
 
-            Text {
+            BodyText {
                 Layout.fillWidth: true
-                text: switchRow.title
-                color: Theme.text
-                font.pointSize: Theme.fontSize
+                text: settingRow.title
                 wrapMode: Text.Wrap
             }
 
-            Hint {
+            HintText {
                 visible: text !== ""
-                text: switchRow.description
+                text: settingRow.description
             }
         }
+    }
+
+    component SwitchRow: SettingRow {
+        id: switchRow
+
+        property bool checked
+        signal toggled(bool on)
 
         NSwitch {
             checked: switchRow.checked
@@ -160,35 +144,12 @@ Popup {
         }
     }
 
-    component ComboRow: RowLayout {
+    component ComboRow: SettingRow {
         id: comboRow
 
-        property string title
-        property string description
         property var options: []
         property int value
         signal activated(int value)
-
-        Layout.fillWidth: true
-        spacing: 12
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
-
-            Text {
-                Layout.fillWidth: true
-                text: comboRow.title
-                color: Theme.text
-                font.pointSize: Theme.fontSize
-                wrapMode: Text.Wrap
-            }
-
-            Hint {
-                visible: text !== ""
-                text: comboRow.description
-            }
-        }
 
         NCombo {
             model: comboRow.options
@@ -209,7 +170,6 @@ Popup {
         spacing: 6
 
         ProgressBar {
-            id: jobProgress
             visible: !!jobStatus.job.busy
             Layout.fillWidth: true
             from: 0
@@ -224,16 +184,13 @@ Popup {
             }
         }
 
-        Hint {
-            visible: text !== ""
-            text: jobStatus.mine ? (jobStatus.job.status || "") : ""
-            color: Theme.text
+        StatusHint {
+            text: jobStatus.job.status || ""
         }
 
-        Hint {
-            visible: text !== ""
-            text: jobStatus.mine ? (jobStatus.job.error || "") : ""
-            color: Theme.red
+        StatusHint {
+            text: jobStatus.job.error || ""
+            error: true
         }
 
         NButton {
@@ -268,13 +225,15 @@ Popup {
         }
     }
 
-    // ------------------------------------------------------------------ layout
-
     contentItem: RowLayout {
         spacing: 0
 
         // Section list
         Rectangle {
+            id: nav
+
+            readonly property color textColor: Theme.sidebar === Theme.window ? Theme.text : Theme.sidebarText
+
             Layout.preferredWidth: 210
             Layout.fillHeight: true
             color: Theme.sidebar === Theme.window ? Theme.base : Theme.sidebar
@@ -296,7 +255,7 @@ Popup {
                 Text {
                     Layout.margins: 8
                     text: qsTr("Settings")
-                    color: Theme.sidebar === Theme.window ? Theme.text : Theme.sidebarText
+                    color: nav.textColor
                     font.pointSize: Theme.fs(18)
                     font.weight: Font.Bold
                 }
@@ -311,7 +270,7 @@ Popup {
                         required property int index
 
                         readonly property bool current: dialog.section === index
-                        readonly property color fg: current ? Theme.highlightedText : (Theme.sidebar === Theme.window ? Theme.text : Theme.sidebarText)
+                        readonly property color fg: current ? Theme.highlightedText : nav.textColor
 
                         Layout.fillWidth: true
                         implicitHeight: 36
@@ -399,40 +358,13 @@ Popup {
                     RowLayout {
                         spacing: 16
 
-                        Item {
+                        EditableAvatar {
                             Layout.preferredWidth: 72
                             Layout.preferredHeight: 72
-
-                            Avatar {
-                                anchors.fill: parent
-                                url: dialog.v.avatar || ""
-                                name: nameField.text || Backend.selfInfo.name || ""
-                                avatarColor: Backend.selfInfo.color || Theme.highlight
-                            }
-
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: width / 2
-                                visible: avatarHover.hovered
-                                color: Qt.rgba(0, 0, 0, 0.5)
-
-                                Icon {
-                                    anchors.centerIn: parent
-                                    width: 24
-                                    height: 24
-                                    iconName: "edit"
-                                    color: "white"
-                                }
-                            }
-
-                            HoverHandler {
-                                id: avatarHover
-                                cursorShape: Qt.PointingHandCursor
-                            }
-
-                            TapHandler {
-                                onTapped: avatarMenu.popup()
-                            }
+                            url: dialog.v.avatar || ""
+                            name: nameField.text || Backend.selfInfo.name || ""
+                            avatarColor: Backend.selfInfo.color || Theme.highlight
+                            onTapped: avatarMenu.popup()
 
                             NMenu {
                                 id: avatarMenu
@@ -473,7 +405,7 @@ Popup {
                                 font.weight: Font.Bold
                             }
 
-                            Hint {
+                            HintText {
                                 text: qsTr("Your name, picture and bio are synced to your other devices.")
                             }
                         }
@@ -486,52 +418,16 @@ Popup {
                     }
 
                     // Bio (selfstatus), as in the Android app; may have several lines.
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(Math.max(72, statusField.implicitHeight + 24), 160)
-                        color: Theme.base
-                        radius: 2
-
-                        Text {
-                            x: 8
-                            y: 5
-                            text: qsTr("Bio")
-                            font.pointSize: Theme.fs(11)
-                            color: statusField.activeFocus ? Theme.highlight : Theme.buttonText
-                        }
-
-                        ScrollView {
-                            anchors.fill: parent
-                            anchors.topMargin: 20
-                            anchors.bottomMargin: 2
-
-                            TextArea {
-                                id: statusField
-                                placeholderText: qsTr("Tell others a bit about yourself")
-                                placeholderTextColor: Theme.buttonText
-                                color: Theme.text
-                                selectionColor: Theme.highlight
-                                selectedTextColor: Theme.highlightedText
-                                wrapMode: TextEdit.Wrap
-                                selectByMouse: true
-                                leftPadding: 8
-                                rightPadding: 8
-                                topPadding: 2
-                                background: null
-                            }
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: statusField.activeFocus ? 2 : 1
-                            color: statusField.activeFocus ? Theme.highlight : Theme.separator
-                        }
+                    LabeledTextArea {
+                        id: statusField
+                        label: qsTr("Bio")
+                        placeholderText: qsTr("Tell others a bit about yourself")
+                        minHeight: 72
+                        maxHeight: 160
                     }
 
                     // Same explanation as the Android app (pref_who_can_see_profile_explain).
-                    Hint {
+                    HintText {
                         text: qsTr("Your profile image, name and bio will be sent together with your messages when communicating with other users.")
                     }
 
@@ -544,13 +440,11 @@ Popup {
                     }
 
                     // Android: profile_tag_explain
-                    Hint {
+                    HintText {
                         text: qsTr("Set a label that is visible only for you; helping you to differ between your profiles.")
                     }
 
-                    RowLayout {
-                        Layout.alignment: Qt.AlignRight
-                        spacing: 8
+                    DialogButtons {
                         visible: nameField.text !== (dialog.v.displayName || "") || statusField.text !== (dialog.v.status || "") || tagField.text !== (dialog.v.privateTag || "")
 
                         NButton {
@@ -565,11 +459,11 @@ Popup {
                         }
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Invite")
                     }
 
-                    Hint {
+                    HintText {
                         text: qsTr("Share your invite link so others can start an end-to-end encrypted chat with you.")
                     }
 
@@ -582,7 +476,7 @@ Popup {
 
                 // 1 Chats and media
                 Page {
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Privacy")
                     }
 
@@ -593,11 +487,11 @@ Popup {
                         onToggled: on => dialog.s.setReadReceipts(on)
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Blocked contacts")
                     }
 
-                    Hint {
+                    HintText {
                         text: dialog.s.blocked.length > 0 ? qsTr("You don't receive messages from blocked contacts. Click a contact for details.") : qsTr("You haven't blocked anybody.")
                     }
 
@@ -624,7 +518,7 @@ Popup {
                         }
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Media")
                     }
 
@@ -653,12 +547,11 @@ Popup {
                         onActivated: value => dialog.s.setDownloadLimit(value)
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Delete old messages")
                     }
 
                     ComboRow {
-                        id: deleteRow
                         title: qsTr("Delete messages from this device")
                         description: qsTr("Messages older than this are deleted from this device only, including media and files. This can't be undone.")
                         options: [
@@ -682,11 +575,11 @@ Popup {
                         }
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Apps")
                     }
 
-                    Hint {
+                    HintText {
                         text: qsTr("Where the app button next to the message field finds webxdc apps to add to a chat. Leave empty for the default (%1).").arg(dialog.s.defaultWebxdcStoreUrl)
                     }
 
@@ -732,7 +625,7 @@ Popup {
                         onToggled: on => dialog.s.setMentionNotifications(on)
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Sounds")
                     }
 
@@ -773,7 +666,7 @@ Popup {
 
                 // 4 Relays
                 Page {
-                    Hint {
+                    HintText {
                         text: qsTr("Relays are the servers your messages are sent and received through. With several relays, messages still arrive if one of them is down.")
                     }
 
@@ -784,6 +677,7 @@ Popup {
                             id: relay
 
                             required property var modelData
+                            readonly property string host: modelData.addr.split("@").pop()
 
                             Layout.fillWidth: true
                             implicitHeight: 52
@@ -807,16 +701,14 @@ Popup {
                                     Layout.fillWidth: true
                                     spacing: 0
 
-                                    Text {
+                                    BodyText {
                                         Layout.fillWidth: true
-                                        text: relay.modelData.addr.split("@").pop()
-                                        color: Theme.text
-                                        font.pointSize: Theme.fontSize
+                                        text: relay.host
                                         font.weight: Font.DemiBold
                                         elide: Text.ElideRight
                                     }
 
-                                    Hint {
+                                    HintText {
                                         visible: !!relay.modelData.sending
                                         text: qsTr("Used for sending")
                                     }
@@ -833,17 +725,17 @@ Popup {
                                     enabled: dialog.s.transports.length > 1
                                     opacity: enabled ? 1 : 0.4
                                     tip: enabled ? qsTr("Remove relay") : qsTr("The last relay can't be removed")
-                                    onClicked: confirm.ask(qsTr("Remove relay"), qsTr("Stop using %1? Messages that are only on this relay won't be received any more.").arg(relay.modelData.addr.split("@").pop()), qsTr("Remove"), () => dialog.s.deleteRelay(relay.modelData.addr))
+                                    onClicked: confirm.ask(qsTr("Remove relay"), qsTr("Stop using %1? Messages that are only on this relay won't be received any more.").arg(relay.host), qsTr("Remove"), () => dialog.s.deleteRelay(relay.modelData.addr))
                                 }
                             }
                         }
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Add relay")
                     }
 
-                    Hint {
+                    HintText {
                         text: qsTr("Paste a relay link (DCACCOUNT:… or DCLOGIN:…), e.g. from a chatmail relay's website.")
                     }
 
@@ -870,18 +762,9 @@ Popup {
                         }
                     }
 
-                    Text {
+                    LinkText {
                         text: emailRelay.visible ? qsTr("Hide email login") : qsTr("Use an existing email account instead…")
-                        color: Theme.highlight
-                        font.pointSize: Theme.fs(12)
-
-                        HoverHandler {
-                            cursorShape: Qt.PointingHandCursor
-                        }
-
-                        TapHandler {
-                            onTapped: emailRelay.visible = !emailRelay.visible
-                        }
+                        onClicked: emailRelay.visible = !emailRelay.visible
                     }
 
                     EmailLoginForm {
@@ -916,7 +799,7 @@ Popup {
                         font.pointSize: Theme.fontSize
                     }
 
-                    Hint {
+                    HintText {
                         text: qsTr("This page updates automatically.")
                     }
                 }
@@ -926,44 +809,27 @@ Popup {
                     RowLayout {
                         spacing: 8
 
-                        Text {
+                        BodyText {
                             text: qsTr("This profile uses")
-                            color: Theme.text
-                            font.pointSize: Theme.fontSize
                         }
 
-                        Text {
+                        BodyText {
                             text: dialog.s.storage.size || "…"
-                            color: Theme.text
-                            font.pointSize: Theme.fontSize
                             font.weight: Font.Bold
                         }
 
-                        Text {
+                        BodyText {
                             text: qsTr("on this device.")
-                            color: Theme.text
-                            font.pointSize: Theme.fontSize
                         }
                     }
 
-                    Hint {
+                    HintText {
                         text: qsTr("Storage used on your relays is shown under Connectivity.")
                     }
 
-                    TextArea {
+                    CodeView {
                         Layout.fillWidth: true
                         text: dialog.s.storage.report || ""
-                        readOnly: true
-                        selectByMouse: true
-                        wrapMode: TextEdit.Wrap
-                        color: Theme.text
-                        selectionColor: Theme.highlight
-                        font.family: "monospace"
-                        font.pointSize: Theme.fs(12)
-                        background: Rectangle {
-                            color: Theme.base
-                            radius: 3
-                        }
                     }
 
                     NButton {
@@ -975,7 +841,7 @@ Popup {
 
                 // 7 Add second device
                 Page {
-                    Hint {
+                    HintText {
                         text: qsTr("Use this profile on another device too. The other device copies everything from here, so both are in sync afterwards. Both devices must be on the same network.")
                         color: Theme.text
                     }
@@ -991,34 +857,18 @@ Popup {
                         running: visible
                     }
 
-                    // QR code on white, so scanners can read it in the dark theme too.
-                    Rectangle {
+                    QrCode {
                         visible: !!dialog.sd.qrImage
-                        // The image picks a size near the requested one so its modules are whole pixels.
-                        Layout.preferredWidth: qrImage.implicitWidth + 24
-                        Layout.preferredHeight: qrImage.implicitHeight + 24
-                        color: "white"
-                        radius: 4
-
-                        Image {
-                            id: qrImage
-                            anchors.centerIn: parent
-                            source: dialog.sd.qrImage || ""
-                            sourceSize: Qt.size(224, 224)
-                            smooth: false
-                        }
+                        source: dialog.sd.qrImage || ""
                     }
 
-                    Hint {
-                        visible: text !== ""
+                    StatusHint {
                         text: dialog.sd.status || ""
-                        color: Theme.text
                     }
 
-                    Hint {
-                        visible: text !== ""
+                    StatusHint {
                         text: dialog.sd.error || ""
-                        color: Theme.red
+                        error: true
                     }
 
                     RowLayout {
@@ -1039,7 +889,7 @@ Popup {
                         }
                     }
 
-                    SectionHeader {
+                    SectionTitle {
                         text: qsTr("Advanced")
                     }
 
@@ -1053,12 +903,12 @@ Popup {
 
                 // 8 Backup
                 Page {
-                    Hint {
+                    HintText {
                         text: qsTr("Export everything in this profile – chats, media, contacts and your encryption keys – into one file. You can import it in Delta Chat on any device.")
                         color: Theme.text
                     }
 
-                    Hint {
+                    HintText {
                         text: qsTr("Keep the file safe: anybody who gets it can read your messages.")
                     }
 
@@ -1088,37 +938,17 @@ Popup {
     }
 
     // Edit the server settings of an existing relay.
-    Popup {
+    ModalDialog {
         id: relayEditor
 
-        property string addr
-
         function edit(transport) {
-            addr = transport.addr
             dialog.s.clearJob()
             editForm.load(transport.params || { addr: transport.addr })
             open()
         }
 
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(520, parent.width - 32)
-        height: Math.min(editColumn.implicitHeight + 40, parent.height - 32)
-        modal: true
-        focus: true
-        padding: 20
-
-        onOpened: contentItem.forceActiveFocus()
-
-        background: Rectangle {
-            color: Theme.window
-            radius: 6
-            border.color: Theme.separator
-        }
-
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(0, 0, 0, 0.5)
-        }
+        preferredWidth: 520
+        height: fitHeight(editColumn.implicitHeight + 40)
 
         contentItem: Flickable {
             id: editFlick
@@ -1136,20 +966,13 @@ Popup {
                 width: editFlick.width
                 spacing: 12
 
-                Text {
+                DialogTitle {
                     Layout.fillWidth: true
                     text: qsTr("Relay settings")
-                    color: Theme.text
-                    font.pointSize: Theme.fs(18)
-                    font.weight: Font.Bold
                 }
 
-                Text {
-                    Layout.fillWidth: true
+                HintText {
                     text: qsTr("Changes are tested by logging in again. Leave server fields empty to detect them automatically.")
-                    color: Theme.buttonText
-                    font.pointSize: Theme.fs(12)
-                    wrapMode: Text.Wrap
                 }
 
                 EmailLoginForm {
@@ -1165,11 +988,7 @@ Popup {
                     kind: "relay"
                 }
 
-                // Same button order as the other dialogs: secondary left, primary right.
-                RowLayout {
-                    Layout.alignment: Qt.AlignRight
-                    spacing: 8
-
+                DialogButtons {
                     NButton {
                         text: qsTr("Close")
                         primary: false

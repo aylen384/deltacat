@@ -1,8 +1,7 @@
 """Single running instance per accounts folder.
 
-A second `deltacat <link>` (e.g. from clicking an invite link in the browser) doesn't
-start another app – the accounts folder is locked anyway – but hands the link to the
-running one and exits.
+A second `deltacat <link>` (e.g. an invite link clicked in the browser) hands the link
+to the running app and exits.
 """
 
 import hashlib
@@ -60,5 +59,6 @@ class InstanceServer(QObject):
                 msg = json.loads(bytes(sock.readLine()).decode())
             except ValueError:
                 continue
-            if isinstance(msg, dict) and isinstance(msg.get("url", ""), str):
-                self.activated.emit(msg.get("url", ""))
+            url = msg.get("url", "") if isinstance(msg, dict) else None
+            if isinstance(url, str):
+                self.activated.emit(url)

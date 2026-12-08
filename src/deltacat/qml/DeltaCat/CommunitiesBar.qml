@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The narrow column on the far left. Shows the Delta Chat profiles.
+// Narrow column on the far left with the Delta Chat profiles.
 Rectangle {
     id: root
 
@@ -52,7 +52,7 @@ Rectangle {
 
                 Rectangle {
                     anchors.fill: parent
-                    // 1 px less on the right: that's the separator line.
+                    // 1 px more on the right: the separator line.
                     anchors.leftMargin: 4
                     anchors.rightMargin: 5
                     radius: 6
@@ -88,7 +88,7 @@ Rectangle {
                 }
 
                 ToolTip.visible: hover.hovered
-                // The profile label ("Work", "Family") is only shown to you.
+                // The profile tag ("Work", "Family") is only shown to you.
                 ToolTip.text: del.tag ? del.name + " (" + del.tag + ")" : del.name
                 ToolTip.delay: 500
             }

@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Search in the current chat (search icon in the top bar, Ctrl+F): matches are listed
-// below the bar; Enter / Shift+Enter (or the arrows) step through them in the timeline.
+// Search in the current chat (Ctrl+F): matches are listed below the bar;
+// Enter / Shift+Enter (or the arrows) step through them in the timeline.
 Rectangle {
     id: bar
 
@@ -44,7 +44,7 @@ Rectangle {
         current = -1
         listIndex = 0
         listOpen = field.text.trim() !== ""
-        list.positionViewAtBeginning()
+        dropdown.view.positionViewAtBeginning()
     }
 
     // Results are newest first: "older" moves down the list.
@@ -57,7 +57,7 @@ Rectangle {
         jumpRequested(results[current].msgId)
     }
 
-    // Next older / newer match; from no match, older starts at the newest and newer at the oldest.
+    // From no match, older starts at the newest and newer at the oldest.
     function older() {
         go(current + 1)
     }
@@ -71,6 +71,11 @@ Rectangle {
         function onChatChanged() {
             bar.close()
         }
+    }
+
+    component MatchButton: IconButton {
+        enabled: bar.results.length > 0
+        opacity: enabled ? 1 : 0.4
     }
 
     Timer {
@@ -113,32 +118,31 @@ Rectangle {
                         searchTimer.stop()
                         bar.refresh()
                     }
-                    if (bar.listOpen && !shift)
-                        bar.go(bar.listIndex)
-                    else if (shift)
+                    if (shift)
                         bar.newer()
+                    else if (bar.listOpen)
+                        bar.go(bar.listIndex)
                     else
                         bar.older()
-                    event.accepted = true
                 } else if (event.key === Qt.Key_Escape) {
                     if (bar.listOpen)
                         bar.listOpen = false
                     else
                         bar.close()
-                    event.accepted = true
                 } else if (event.key === Qt.Key_Down) {
                     if (bar.listOpen)
                         bar.listIndex = Math.min(bar.results.length - 1, bar.listIndex + 1)
                     else
                         bar.newer()
-                    event.accepted = true
                 } else if (event.key === Qt.Key_Up) {
                     if (bar.listOpen)
                         bar.listIndex = Math.max(0, bar.listIndex - 1)
                     else
                         bar.older()
-                    event.accepted = true
+                } else {
+                    return
                 }
+                event.accepted = true
             }
         }
 
@@ -150,26 +154,20 @@ Rectangle {
             font.pointSize: Theme.fs(12)
         }
 
-        IconButton {
+        MatchButton {
             iconName: "up"
-            enabled: bar.results.length > 0
-            opacity: enabled ? 1 : 0.4
             tip: qsTr("Older match (Enter)")
             onClicked: bar.older()
         }
 
-        IconButton {
+        MatchButton {
             iconName: "down"
-            enabled: bar.results.length > 0
-            opacity: enabled ? 1 : 0.4
             tip: qsTr("Newer match (Shift+Enter)")
             onClicked: bar.newer()
         }
 
-        IconButton {
+        MatchButton {
             iconName: "list"
-            enabled: bar.results.length > 0
-            opacity: enabled ? 1 : 0.4
             checked: bar.listOpen
             tip: qsTr("Show all matches")
             onClicked: bar.listOpen = !bar.listOpen
@@ -182,101 +180,81 @@ Rectangle {
         }
     }
 
-    Rectangle {
+    DropdownList {
         id: dropdown
         visible: bar.listOpen && bar.results.length > 0
-        x: Theme.paddingLarge
-        y: bar.height
-        width: bar.width - 2 * Theme.paddingLarge
-        height: Math.min(list.contentHeight, 6 * 60) + 8
-        radius: 6
-        color: Theme.window
-        border.color: Theme.separator
+        rowHeight: 60
+        model: bar.results
+        view.currentIndex: bar.listIndex
+        view.highlightMoveDuration: 0
+        followCurrent: true
 
-        ListView {
-            id: list
-            anchors.fill: parent
-            anchors.margins: 4
-            clip: true
-            model: bar.results
-            currentIndex: bar.listIndex
-            boundsBehavior: Flickable.StopAtBounds
-            highlightMoveDuration: 0
-            ScrollBar.vertical: ScrollBar {}
+        delegate: Rectangle {
+            id: result
 
-            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+            required property var modelData
+            required property int index
 
-            WheelScroll {
-                flickable: list
+            width: ListView.view.width
+            height: 60
+            radius: 4
+            color: index === bar.listIndex ? Theme.hover : "transparent"
+
+            HoverHandler {
+                cursorShape: Qt.PointingHandCursor
+                onHoveredChanged: if (hovered) bar.listIndex = result.index
             }
 
-            delegate: Rectangle {
-                id: result
+            TapHandler {
+                onTapped: bar.go(result.index)
+            }
 
-                required property var modelData
-                required property int index
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: Theme.paddingMedium
 
-                width: ListView.view.width
-                height: 60
-                radius: 4
-                color: index === bar.listIndex ? Theme.hover : "transparent"
-
-                HoverHandler {
-                    cursorShape: Qt.PointingHandCursor
-                    onHoveredChanged: if (hovered) bar.listIndex = result.index
+                Avatar {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 8
+                    url: result.modelData.senderAvatar
+                    name: result.modelData.senderName
+                    avatarColor: result.modelData.senderColor
                 }
 
-                TapHandler {
-                    onTapped: bar.go(result.index)
-                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    spacing: Theme.paddingMedium
-
-                    Avatar {
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 8
-                        url: result.modelData.senderAvatar
-                        name: result.modelData.senderName
-                        avatarColor: result.modelData.senderColor
-                    }
-
-                    ColumnLayout {
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 2
-
-                        RowLayout {
-                            Layout.fillWidth: true
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: result.modelData.senderName
-                                color: result.modelData.senderColor
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                            }
-
-                            Text {
-                                text: result.modelData.time
-                                color: Theme.buttonText
-                                font.pointSize: Theme.fs(12)
-                            }
-                        }
 
                         Text {
                             Layout.fillWidth: true
-                            text: result.modelData.snippet
-                            textFormat: Text.StyledText
-                            color: Theme.text
-                            font.pointSize: Theme.fs(13)
+                            text: result.modelData.senderName
+                            color: result.modelData.senderColor
+                            font.weight: Font.DemiBold
                             elide: Text.ElideRight
-                            maximumLineCount: 1
                         }
+
+                        Text {
+                            text: result.modelData.time
+                            color: Theme.buttonText
+                            font.pointSize: Theme.fs(12)
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: result.modelData.snippet
+                        textFormat: Text.StyledText
+                        color: Theme.text
+                        font.pointSize: Theme.fs(13)
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
                     }
                 }
             }

@@ -1,13 +1,63 @@
 import html
+import os
 import re
+import threading
 import unicodedata
 
-from PySide6.QtCore import QDate, QDateTime, QLocale, QUrl
+from PySide6.QtCore import QDate, QDateTime, QLocale, Qt, QUrl
+from PySide6.QtGui import QImage, QPainter
 
 URL_RE = re.compile(
     r"(?P<url>(?:https?://|www\.|(?i:openpgp4fpr|dcaccount|dclogin):)[^\s<>\"]+[^\s<>\"'.,:;!?)\]])"
     r"|(?P<mail>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)"
 )
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+SHORT = QLocale.FormatType.ShortFormat
+LONG = QLocale.FormatType.LongFormat
+
+CACHE_ROOT = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "deltacat")
+
+
+def transparent_image(w, h):
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    img.fill(Qt.GlobalColor.transparent)
+    return img
+
+
+def antialiased_painter(device):
+    p = QPainter(device)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    return p
+
+
+def write_file(path, data):
+    """Write `data` to `path` atomically, creating its folder."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def data_dirs():
+    """XDG data folders, the user's first."""
+    home = os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))
+    return [home, *os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")]
+
+
+def run_async(done_signal, fn, on_done=None, on_error=None):
+    """Run `fn` in a thread; `done_signal` (connected to `cb(res)`) delivers its result to
+    `on_done` or its exception to `on_error`."""
+
+    def run():
+        try:
+            res = fn()
+        except Exception as e:
+            done_signal.emit(on_error, e)
+        else:
+            done_signal.emit(on_done, res)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def local_path(url):
@@ -16,11 +66,8 @@ def local_path(url):
     return QUrl(url).toLocalFile() if "://" in url else url
 
 
-ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-
-
 def error_text(exc):
-    """Turn a JSON-RPC error into a readable message."""
+    """Readable message for a (JSON-RPC) error."""
     if isinstance(exc, OSError):
         # args[0] would be just the error number.
         return str(exc)
@@ -33,23 +80,25 @@ def error_text(exc):
     return text
 
 
-def rich_text(text, link_color):
-    """Escape text and turn URLs and email addresses into links."""
-    out = []
-    pos = 0
-    for m in URL_RE.finditer(text):
-        out.append(html.escape(text[pos : m.start()]))
-        s = m.group(0)
-        if m.group("mail"):
-            href = "mailto:" + s
-        elif s.startswith("www."):
-            href = "https://" + s
-        else:
-            href = s
-        out.append(f'<a style="color:{link_color};" href="{html.escape(href)}">{html.escape(s)}</a>')
+def _escape_with(pattern, text, markup):
+    """Escape `text`, replacing each match of `pattern` with the HTML `markup(match)`."""
+    out, pos = [], 0
+    for m in pattern.finditer(text):
+        out += [html.escape(text[pos : m.start()]), markup(m)]
         pos = m.end()
     out.append(html.escape(text[pos:]))
-    return "".join(out).replace("\n", "<br>").replace("  ", " &nbsp;")
+    return "".join(out)
+
+
+def rich_text(text, link_color):
+    """Escape text and turn URLs and email addresses into links."""
+
+    def link(m):
+        s = m.group(0)
+        href = "mailto:" + s if m.group("mail") else "https://" + s if s.startswith("www.") else s
+        return f'<a style="color:{link_color};" href="{html.escape(href)}">{html.escape(s)}</a>'
+
+    return _escape_with(URL_RE, text, link).replace("\n", "<br>").replace("  ", " &nbsp;")
 
 
 def is_emoji_only(text):
@@ -66,62 +115,71 @@ def is_emoji_only(text):
     return True
 
 
+def _dt(ts):
+    return QDateTime.fromSecsSinceEpoch(int(ts))
+
+
 def day_label(ts):
-    date = QDateTime.fromSecsSinceEpoch(int(ts)).date()
+    date = _dt(ts).date()
     today = QDate.currentDate()
     if date == today:
         return "Today"
     if date == today.addDays(-1):
         return "Yesterday"
-    return QLocale().toString(date, QLocale.FormatType.LongFormat)
+    return QLocale().toString(date, LONG)
 
 
 def day_key(ts):
-    return QDateTime.fromSecsSinceEpoch(int(ts)).date().toJulianDay()
+    return _dt(ts).date().toJulianDay()
 
 
 def msg_time(ts):
-    return QLocale().toString(QDateTime.fromSecsSinceEpoch(int(ts)).time(), QLocale.FormatType.ShortFormat)
+    return QLocale().toString(_dt(ts).time(), SHORT)
 
 
-def _short_date(date, weekday):
-    """Locale long date with short weekday/month names, minus their trailing periods ("Mi", "Dez")."""
+def _long_time(ts, weekday, sep):
+    """Locale long date with short weekday/month names (minus trailing periods: "Mi", "Dez"), then the time."""
+    dt = _dt(ts)
+    date = dt.date()
     locale = QLocale()
-    fmt = locale.dateFormat(QLocale.FormatType.LongFormat)
+    fmt = locale.dateFormat(LONG)
     if weekday:
-        day = locale.dayName(date.dayOfWeek(), QLocale.FormatType.ShortFormat).rstrip(".")
+        day = locale.dayName(date.dayOfWeek(), SHORT).rstrip(".")
         fmt = re.sub(r"d{3,4}", f"'{day}'", fmt)
     else:
         fmt = re.sub(r"d{3,4}[,.]?\s*", "", fmt)
-    month = locale.monthName(date.month(), QLocale.FormatType.ShortFormat).rstrip(".")
+    month = locale.monthName(date.month(), SHORT).rstrip(".")
     fmt = re.sub(r"M{3,4}", f"'{month}'", fmt)
-    return locale.toString(date, fmt.strip(" ,"))
+    return f"{locale.toString(date, fmt.strip(' ,'))}{sep}{dt.time().toString('HH:mm:ss')} {dt.timeZoneAbbreviation()}"
 
 
 def full_time(ts):
     """Hover box time, e.g. "Mi, 2. Dez 2026, 14:44:55 CET"."""
-    dt = QDateTime.fromSecsSinceEpoch(int(ts))
-    return f"{_short_date(dt.date(), True)}, {dt.time().toString('HH:mm:ss')} {dt.timeZoneAbbreviation()}"
+    return _long_time(ts, True, ", ")
 
 
 def dialog_time(ts):
-    """Message info dialog time, without weekday, e.g. "2. Dez 2026 14:44:55 CET"."""
-    dt = QDateTime.fromSecsSinceEpoch(int(ts))
-    return f"{_short_date(dt.date(), False)} {dt.time().toString('HH:mm:ss')} {dt.timeZoneAbbreviation()}"
+    """Message info dialog time, e.g. "2. Dez 2026 14:44:55 CET"."""
+    return _long_time(ts, False, " ")
+
+
+def _recent_day(dt, strip=False):
+    """ "" for today, the short weekday within the last week, else the short date."""
+    locale = QLocale()
+    days = dt.date().daysTo(QDate.currentDate())
+    if days == 0:
+        return ""
+    if 0 < days < 7:
+        day = locale.dayName(dt.date().dayOfWeek(), SHORT)
+        return day.rstrip(".") if strip else day
+    return locale.toString(dt.date(), SHORT)
 
 
 def chatlist_time(ts_ms):
     if not ts_ms:
         return ""
     dt = QDateTime.fromMSecsSinceEpoch(int(ts_ms))
-    today = QDate.currentDate()
-    days = dt.date().daysTo(today)
-    locale = QLocale()
-    if days == 0:
-        return locale.toString(dt.time(), QLocale.FormatType.ShortFormat)
-    if 0 < days < 7:
-        return locale.dayName(dt.date().dayOfWeek(), QLocale.FormatType.ShortFormat)
-    return locale.toString(dt.date(), QLocale.FormatType.ShortFormat)
+    return _recent_day(dt) or QLocale().toString(dt.time(), SHORT)
 
 
 def search_snippet(text, query, color, context=60):
@@ -135,35 +193,24 @@ def search_snippet(text, query, color, context=60):
     if first and first.start() > context:
         cut = text.rfind(" ", 0, first.start() - context // 2)
         text = "…" + text[(cut + 1 if cut >= 0 else first.start() - context // 2) :]
-    out = []
-    pos = 0
-    for m in pattern.finditer(text):
-        out.append(html.escape(text[pos : m.start()]))
-        out.append(f'<font color="{color}"><b>{html.escape(m.group(0))}</b></font>')
-        pos = m.end()
-    out.append(html.escape(text[pos:]))
-    return "".join(out)
+    return _escape_with(pattern, text, lambda m: f'<font color="{color}"><b>{html.escape(m.group(0))}</b></font>')
 
 
 def search_time(ts):
     """Search result time: "14:44" today, "Mo 14:44" this week, else "02.12.26 14:44"."""
     if not ts:
         return ""
-    dt = QDateTime.fromSecsSinceEpoch(int(ts))
-    locale = QLocale()
-    clock = locale.toString(dt.time(), QLocale.FormatType.ShortFormat)
-    days = dt.date().daysTo(QDate.currentDate())
-    if days == 0:
-        return clock
-    if 0 < days < 7:
-        return f"{locale.dayName(dt.date().dayOfWeek(), QLocale.FormatType.ShortFormat).rstrip('.')} {clock}"
-    return f"{locale.toString(dt.date(), QLocale.FormatType.ShortFormat)} {clock}"
+    dt = _dt(ts)
+    clock = QLocale().toString(dt.time(), SHORT)
+    day = _recent_day(dt, strip=True)
+    return f"{day} {clock}" if day else clock
 
 
 def human_size(n):
     n = float(n or 0)
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+    if n < 1024:
+        return f"{n:.0f} B"
+    for unit in ("KB", "MB", "GB"):
         n /= 1024
-    return ""
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}"

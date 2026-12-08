@@ -13,7 +13,8 @@ Rectangle {
     signal searchRequested
     signal mediaRequested
 
-    // Clicking the avatar/title opens group settings, or the user info in a 1:1 chat.
+    readonly property var info: Backend.chatInfo
+    // Clicking the bar opens group settings, or the user info in a 1:1 chat.
     readonly property bool clickable: !!info.isMulti || !!info.contactId
     readonly property bool canCall: !!info.contactId && !!info.canSend && Backend.calls.available && !Backend.calls.active
 
@@ -24,20 +25,13 @@ Rectangle {
             userRequested(info.contactId)
     }
 
-    readonly property var info: Backend.chatInfo
-
-    // Content plus the separator line drawn at the bottom, so it lines up with the
-    // profile header (which has its separator below it).
+    // Plus the separator, to line up with the profile header.
     implicitHeight: Theme.topBarHeight + 1
     color: Theme.window
 
-    // Clickable area: the whole bar height, from the left edge up to the menu button.
+    // Clickable area: all but the menu button (and a little gap).
     Item {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        // Leave the menu button (and a little gap) out.
+        anchors.fill: parent
         anchors.rightMargin: Theme.paddingMedium + menuButton.width + Theme.paddingSmall
 
         HoverHandler {
@@ -121,8 +115,7 @@ Rectangle {
     }
 
     Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
+        width: parent.width
         anchors.bottom: parent.bottom
         height: 1
         color: Theme.separator
@@ -132,16 +125,14 @@ Rectangle {
         id: chatMenu
 
         NMenuItem {
-            text: root.info.isMulti ? (root.info.type === "OutBroadcast" || root.info.type === "InBroadcast" ? qsTr("Channel settings") : qsTr("Group settings")) : qsTr("Contact info")
+            text: !root.info.isMulti ? qsTr("Contact info") : root.info.type === "OutBroadcast" || root.info.type === "InBroadcast" ? qsTr("Channel settings") : qsTr("Group settings")
             visible: root.clickable
             onTriggered: root.openDetails()
         }
-
         NMenuItem {
             text: qsTr("Apps & media")
             onTriggered: root.mediaRequested()
         }
-
         NMenuItem {
             text: qsTr("Invite with QR code")
             visible: !!root.info.isGroup && !!root.info.selfInGroup && !!root.info.isEncrypted

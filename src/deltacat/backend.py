@@ -2,8 +2,8 @@ import logging
 import os
 import shutil
 import tempfile
-import threading
 import unicodedata
+from collections import defaultdict
 
 from deltachat_rpc_client import Rpc
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
@@ -32,6 +32,7 @@ from .util import (
     local_path,
     msg_time,
     rich_text,
+    run_async,
     search_snippet,
     search_time,
 )
@@ -39,8 +40,20 @@ from .util import (
 PAGE_SIZE = 150
 SELF_ID = 1
 ARCHIVED_ONLY = 0x01
+NO_SPECIALS = 0x02
 MULTI_USER_CHATS = ("Group", "OutBroadcast", "InBroadcast", "Mailinglist")
 STATE_NAMES = {18: "pending", 20: "pending", 24: "failed", 26: "delivered", 28: "read"}
+STATE_TEXTS = {
+    10: "Fresh",
+    13: "Noticed",
+    16: "Seen",
+    18: "Preparing",
+    19: "Draft",
+    20: "Sending",
+    24: "Failed",
+    26: "Delivered",
+    28: "Read",
+}
 LINK_COLOR = "#38a3d8"
 # Tabs of the "Apps & media" dialog and the message types they show (up to three).
 MEDIA_TABS = {
@@ -50,6 +63,72 @@ MEDIA_TABS = {
     "files": ("File", "Vcard", None),
 }
 SEARCH_LIMIT = 500
+# QR code kinds that are joined with secure_join().
+JOIN_KINDS = ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast")
+
+# Events that change the profile list, the chat list, the media dialog and the open chat.
+ACCOUNT_EVENTS = set("""AccountsChanged AccountsItemChanged IncomingMsg IncomingMsgBunch MsgsNoticed MsgsChanged
+    ChatlistItemChanged ChatModified""".split())
+CHATLIST_EVENTS = set(
+    """ChatlistChanged ChatlistItemChanged ChatModified ChatDeleted ContactsChanged IncomingMsg MsgsNoticed
+    MsgsChanged MsgRead MsgDelivered MsgFailed MsgDeleted ReactionsChanged""".split()
+)
+MEDIA_EVENTS = {"IncomingMsg", "IncomingMsgBunch", "MsgsChanged", "MsgDeleted", "ChatDeleted"}
+MESSAGE_EVENTS = set(
+    """MsgsChanged IncomingMsg MsgDelivered MsgRead MsgFailed MsgDeleted ReactionsChanged IncomingReaction
+    ChatEphemeralTimerModified""".split()
+)
+CALL_EVENTS = {"IncomingCall", "IncomingCallAccepted", "OutgoingCallAccepted", "CallEnded"}
+
+ARCHIVE_LINK = {
+    "key": "archive",
+    "chatId": -1,
+    "isArchiveLink": True,
+    "name": "Archived chats",
+    "avatar": "",
+    "color": "#666a73",
+    "summary": "",
+    "time": "",
+    "muted": False,
+    "pinned": False,
+    "isGroup": False,
+    "isContactRequest": False,
+    "msgState": "",
+}
+
+# checkQr() title, text and action per code kind (or kind prefix); {contact} is the code's contact.
+QR_INFO = {
+    "askVerifyContact": ("Chat with {contact}?", "Start an end-to-end encrypted chat.", "Start chat"),
+    "askVerifyGroup": ("Join “{grpname}”?", "Invited by {contact}.", "Join group"),
+    "askJoinBroadcast": ("Join channel “{name}”?", "By {contact}.", "Join channel"),
+    "fprOk": ("Chat with {contact}?", "", "Start chat"),
+    "addr": ("Chat with {contact}?", "", "Start chat"),
+    "account": ("Add relay?", "Use {where} as an additional relay for this profile.", "Add relay"),
+    "login": ("Add relay?", "Use {where} as an additional relay for this profile.", "Add relay"),
+    "backup2": (
+        "Set up a second device?",
+        "Copy the profile from the other device into a new profile here. "
+        "Both devices need to be on the same network.",
+        "Add as new profile",
+    ),
+    "backupTooNew": ("Can't add this device", "The other device uses a newer Delta Chat version.", ""),
+    "url": ("Link", "{url}", "Open link"),
+    "text": ("Text", "{text}", "Copy text"),
+    "proxy": ("Use proxy?", "{url}", "Use proxy"),
+    "withdraw": ("Withdraw this invite code?", "It can no longer be used to contact you or join.", "Withdraw"),
+    "revive": ("Re-activate this invite code?", "It can be used again.", "Activate"),
+    "webrtcInstance": ("Video chat server", "{domain}", "Use server"),
+}
+
+LOGIN_LINK_TEXTS = {
+    "account": "Creates a new profile on this relay.",
+    "login": "Logs in to this email account.",
+    "askVerifyContact": "Creates a new profile and starts a chat with the person who invited you.",
+    "askVerifyGroup": "Creates a new profile and joins the group.",
+    "askJoinBroadcast": "Creates a new profile and joins the channel.",
+    "backup2": "Copies your profile from the other device (second device).",
+    "backupTooNew": "The other device uses a newer Delta Chat version.",
+}
 
 # Extra search words for popular emoji (Unicode names are often old-fashioned).
 EMOJI_KEYWORDS = {
@@ -108,11 +187,9 @@ def clean_login_params(params):
     """EnteredLoginParam from QML: trim strings, drop empty values, ports as ints."""
     out = {}
     for key, value in dict(params).items():
-        if isinstance(value, str):
-            value = value if key.lower().endswith("password") else value.strip()
-            if value == "":
-                continue
-        if value is None:
+        if isinstance(value, str) and not key.lower().endswith("password"):
+            value = value.strip()
+        if value is None or value == "":
             continue
         if key.endswith("Port"):
             try:
@@ -122,6 +199,41 @@ def clean_login_params(params):
         out[key] = value
     out.setdefault("password", "")
     return out
+
+
+def file_url(path):
+    """file: URL for a local path, "" for none."""
+    return QUrl.fromLocalFile(path).toString() if path else ""
+
+
+def pick(fetched, key):
+    """Item of an id-keyed core result (JSON, so the keys are usually strings)."""
+    return fetched.get(str(key)) or fetched.get(key)
+
+
+def of_kind(fetched, ids, kind):
+    """(id, item) pairs of the `fetched` items of `kind`, in the order of `ids`."""
+    return [(i, it) for i in ids if (it := pick(fetched, i)) and it.get("kind") == kind]
+
+
+def chat_item(cid, it):
+    """Basic chat list entry from a ChatListItem."""
+    return {
+        "chatId": cid,
+        "name": it.get("name", ""),
+        "avatar": it.get("avatarPath") or "",
+        "color": it.get("color") or LINK_COLOR,
+    }
+
+
+def reply_item(msg_id, sender, color, text, full_text):
+    return {
+        "msgId": msg_id,
+        "sender": sender,
+        "color": color,
+        "text": text.replace("\n", " ")[:200],
+        "fullText": full_text,
+    }
 
 
 class EventRpc(Rpc):
@@ -185,7 +297,7 @@ class Backend(QObject):
         self._pinned = []
         self._reply = {}
         self._draft = {}
-        # Unsent text in the composer; saved as the chat's draft when it was edited.
+        # Unsent composer text; saved as the chat's draft if edited.
         self._composer_text = ""
         self._draft_dirty = False
         self._login = {"busy": False, "progress": 0, "status": "", "error": ""}
@@ -205,9 +317,8 @@ class Backend(QObject):
         self._chats = ChatsModel(self)
         self._messages = MessagesModel(self)
         self._thumbnails = VideoThumbnails(self)
-        # A new video thumbnail: show it in the chat and the media dialog.
         self._thumbnails.ready.connect(lambda *_: self._mark("messages", "media", "pinned"))
-        # Audio lengths core doesn't know: show them once found out.
+        # Audio lengths core doesn't know.
         self._durations = AudioDurations(self)
         self._durations.ready.connect(lambda *_: self._mark("messages"))
 
@@ -223,19 +334,20 @@ class Backend(QObject):
 
     # ---------------------------------------------------------------- startup
 
+    def _startup_failed(self, e):
+        self._startup_error = error_text(e)
+        self.startupErrorChanged.emit()
+
     def start(self):
         try:
             self._rpc = EventRpc(self.eventArrived.emit, accounts_dir=self._accounts_dir)
             self._rpc.start()
         except Exception as e:
             self._rpc = None
-            self._startup_error = error_text(e)
-            self.startupErrorChanged.emit()
+            self._startup_failed(e)
             return
         try:
-            ids = self._rpc.get_all_account_ids()
-            if not ids:
-                ids = [self._rpc.add_account()]
+            ids = self._rpc.get_all_account_ids() or [self._rpc.add_account()]
             selected = self._rpc.get_selected_account_id()
             self._rpc.start_io_for_all_accounts()
             self._watch_network()
@@ -243,8 +355,7 @@ class Backend(QObject):
         except Exception as e:
             logging.exception("loading the profiles failed")
             self.shutdown()
-            self._startup_error = error_text(e)
-            self.startupErrorChanged.emit()
+            self._startup_failed(e)
 
     def _watch_network(self):
         # Core doesn't notice network changes by itself; it relies on maybe_network().
@@ -261,7 +372,7 @@ class Backend(QObject):
         self._mark("connectivity")
 
     def _maybe_network(self):
-        """Make core re-check its connections now (and retry sending) instead of on its next timeout."""
+        """Make core re-check its connections (and retry sending) now."""
         if self._closing or not self._rpc:
             return
         try:
@@ -277,24 +388,20 @@ class Backend(QObject):
             self._rpc.close()
             self._rpc = None
 
-    def _async(self, fn, on_done=None, on_error=None):
-        def run():
-            try:
-                res = fn()
-            except Exception as e:
-                self.asyncDone.emit(on_error or (lambda err: self.notice.emit(error_text(err))), e)
-            else:
-                self.asyncDone.emit(on_done, res)
+    def _fail(self, e, result=None):
+        """Show the error `e` to the user; returns `result`."""
+        self.notice.emit(error_text(e))
+        return result
 
-        threading.Thread(target=run, daemon=True).start()
+    def _async(self, fn, on_done=None, on_error=None):
+        run_async(self.asyncDone, fn, on_done, on_error or self._fail)
 
     def _call(self, fn, *args):
-        """Call an RPC method, report errors to the UI and return None on failure."""
+        """Call an RPC method; on failure show the error and return None."""
         try:
             return fn(*args)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return None
+            return self._fail(e)
 
     # ---------------------------------------------------------------- events
 
@@ -304,24 +411,15 @@ class Backend(QObject):
         kind = ev.get("kind")
         chat_id = ev.get("chatId", 0)
 
-        if kind in (
-            "AccountsChanged",
-            "AccountsItemChanged",
-            "IncomingMsg",
-            "IncomingMsgBunch",
-            "MsgsNoticed",
-            "MsgsChanged",
-            "ChatlistItemChanged",
-            "ChatModified",
-        ):
+        if kind in ACCOUNT_EVENTS:
             self._mark("accounts")
         if kind == "IncomingMsg":
             self._notify(acc, chat_id, ev.get("msgId"))
-        if kind == "IncomingReaction":
+        elif kind == "IncomingReaction":
             self._notify_reaction(acc, ev)
-        if kind in ("IncomingCall", "IncomingCallAccepted", "OutgoingCallAccepted", "CallEnded"):
+        elif kind in CALL_EVENTS:
             self._calls.on_event(acc, kind, ev)
-            # Call messages show the call state, which these events change.
+            # Call messages show the call state.
             if acc == self._acc and self._chat:
                 self._mark("messages")
         if kind.startswith("Webxdc") or kind == "IncomingWebxdcNotify":
@@ -333,7 +431,6 @@ class Backend(QObject):
 
         if kind == "ImexProgress" and self._login.get("busy"):
             self._set_login(progress=ev.get("progress", 0))
-
         if kind == "ConfigureProgress":
             progress = ev.get("progress", 0)
             self._set_login(progress=progress, status=ev.get("comment") or self._login["status"])
@@ -344,40 +441,16 @@ class Backend(QObject):
         elif kind in ("SelfavatarChanged", "ConfigSynced", "TransportsModified"):
             self._mark("self", "accounts")
 
-        if kind in (
-            "ChatlistChanged",
-            "ChatlistItemChanged",
-            "ChatModified",
-            "ChatDeleted",
-            "ContactsChanged",
-            "IncomingMsg",
-            "MsgsNoticed",
-            "MsgsChanged",
-            "MsgRead",
-            "MsgDelivered",
-            "MsgFailed",
-            "MsgDeleted",
-            "ReactionsChanged",
-        ):
+        if kind in CHATLIST_EVENTS:
             self._mark("chats")
-        if kind in ("IncomingMsg", "IncomingMsgBunch", "MsgsChanged", "MsgDeleted", "ChatDeleted"):
+        if kind in MEDIA_EVENTS:
             self._mark("media")
         # An app's summary may have changed; only reload if its message is shown.
         if kind == "WebxdcStatusUpdate" and self._messages.indexOf("msgId", ev.get("msgId")) >= 0:
             self._mark("messages")
 
         if self._chat and chat_id in (0, self._chat):
-            if kind in (
-                "MsgsChanged",
-                "IncomingMsg",
-                "MsgDelivered",
-                "MsgRead",
-                "MsgFailed",
-                "MsgDeleted",
-                "ReactionsChanged",
-                "IncomingReaction",
-                "ChatEphemeralTimerModified",
-            ):
+            if kind in MESSAGE_EVENTS:
                 self._mark("messages")
             if kind in ("ChatModified", "ContactsChanged"):
                 self._mark("chatinfo", "messages")
@@ -398,28 +471,23 @@ class Backend(QObject):
         if not self._rpc:
             return
         try:
-            if "self" in dirty:
-                self._load_self()
-            if "connectivity" in dirty:
-                self._load_connectivity()
-            if "accounts" in dirty:
-                self._load_accounts()
-            if "chats" in dirty:
-                self._load_chats()
-            if "chatinfo" in dirty:
-                self._load_chat_info()
-            if "messages" in dirty:
-                self._load_messages()
-            if "pinned" in dirty:
-                self._load_pinned()
-            if "media" in dirty:
-                self.mediaChanged.emit()
+            for key, load in (
+                ("self", self._load_self),
+                ("connectivity", self._load_connectivity),
+                ("accounts", self._load_accounts),
+                ("chats", self._load_chats),
+                ("chatinfo", self._load_chat_info),
+                ("messages", self._load_messages),
+                ("pinned", self._load_pinned),
+                ("media", self.mediaChanged.emit),
+            ):
+                if key in dirty:
+                    load()
         except Exception:
             logging.exception("refresh failed")
 
     def notify_call(self, acc, chat_id, name, video):
-        """Notification for an incoming call (the call window also opens).
-        Returns the notification id, so it can be closed when the call is answered or missed."""
+        """Notification for an incoming call; returns its id, to close it when answered or missed."""
         if not self._settings.notificationsEnabled:
             return 0
         try:
@@ -437,15 +505,14 @@ class Backend(QObject):
         )
 
     def stays_silent(self, chat, mention):
-        """Whether `chat` is muted for a notification. Mentions (replies and reactions to
-        your messages, app notifications for you) still notify in muted groups, unless
-        turned off in the settings - like in the other Delta Chat apps."""
+        """Whether muted `chat` stays silent. Mentions (replies/reactions to your messages, app
+        notifications for you) still notify in muted groups unless turned off in the settings."""
         if not chat.get("isMuted"):
             return False
         return not (mention and self._settings.mentionNotifications and chat.get("chatType") in MULTI_USER_CHATS)
 
     def _in_front(self, acc, chat_id):
-        """Any DeltaCat window in front (the main window or an app window) and this chat open."""
+        """Any DeltaCat window (main or app) in front and this chat open."""
         in_front = self._window_active or QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive
         return in_front and acc == self._acc and chat_id == self._chat
 
@@ -461,14 +528,12 @@ class Backend(QObject):
     def _notify(self, acc, chat_id, msg_id):
         notify = self._settings.notificationsEnabled
         sound = self._settings.messageSound
-        if not msg_id or not (notify or sound):
-            return
-        if self._in_front(acc, chat_id):
+        if not msg_id or not (notify or sound) or self._in_front(acc, chat_id):
             return
         try:
             chat = self._rpc.get_basic_chat_info(acc, chat_id)
             m = self._rpc.get_message(acc, msg_id)
-            # Calls get their own notification (see notify_call), which is closed again.
+            # Calls get their own notification (see notify_call).
             if m.get("viewType") == "Call":
                 return
             if self.stays_silent(chat, bool(chat.get("isMuted")) and self._quotes_self(acc, m)):
@@ -530,7 +595,6 @@ class Backend(QObject):
             info = self._rpc.get_account_info(acc)
             configured = info.get("kind") == "Configured"
             addr = self._rpc.get_config(acc, "addr") or "" if configured else ""
-            unread = len(self._rpc.get_fresh_msgs(acc)) if configured else 0
             items.append(
                 {
                     "key": acc,
@@ -541,7 +605,7 @@ class Backend(QObject):
                     "tag": (info.get("privateTag") or "").strip(),
                     "avatar": info.get("profileImage") or "",
                     "color": info.get("color") or LINK_COLOR,
-                    "unread": unread,
+                    "unread": len(self._rpc.get_fresh_msgs(acc)) if configured else 0,
                     "configured": configured,
                 }
             )
@@ -588,50 +652,26 @@ class Backend(QObject):
         fetched = self._rpc.get_chatlist_items_by_entries(acc, entries) if entries else {}
         items = []
         for cid in entries:
-            it = fetched.get(str(cid)) or fetched.get(cid)
-            if not it:
-                continue
+            it = pick(fetched, cid) or {}
             if it.get("kind") == "ArchiveLink":
+                items.append({**ARCHIVE_LINK, "unread": it.get("freshMessageCounter", 0)})
+            elif it.get("kind") == "ChatListItem":
+                prefix, text = it.get("summaryText1") or "", it.get("summaryText2") or ""
                 items.append(
                     {
-                        "key": "archive",
-                        "chatId": -1,
-                        "isArchiveLink": True,
-                        "name": "Archived chats",
-                        "avatar": "",
-                        "color": "#666a73",
-                        "summary": "",
-                        "time": "",
+                        **chat_item(cid, it),
+                        "key": cid,
+                        "isArchiveLink": False,
+                        "summary": f"{prefix}: {text}" if prefix and text else (text or prefix),
+                        "time": chatlist_time(it.get("lastUpdated")),
                         "unread": it.get("freshMessageCounter", 0),
-                        "muted": False,
-                        "pinned": False,
-                        "isGroup": False,
-                        "isContactRequest": False,
-                        "msgState": "",
+                        "muted": it.get("isMuted", False),
+                        "pinned": it.get("isPinned", False),
+                        "isGroup": it.get("isGroup", False),
+                        "isContactRequest": it.get("isContactRequest", False),
+                        "msgState": STATE_NAMES.get(it.get("summaryStatus"), ""),
                     }
                 )
-                continue
-            if it.get("kind") != "ChatListItem":
-                continue
-            prefix, text = it.get("summaryText1") or "", it.get("summaryText2") or ""
-            items.append(
-                {
-                    "key": cid,
-                    "chatId": cid,
-                    "isArchiveLink": False,
-                    "name": it.get("name", ""),
-                    "avatar": it.get("avatarPath") or "",
-                    "color": it.get("color") or LINK_COLOR,
-                    "summary": f"{prefix}: {text}" if prefix and text else (text or prefix),
-                    "time": chatlist_time(it.get("lastUpdated")),
-                    "unread": it.get("freshMessageCounter", 0),
-                    "muted": it.get("isMuted", False),
-                    "pinned": it.get("isPinned", False),
-                    "isGroup": it.get("isGroup", False),
-                    "isContactRequest": it.get("isContactRequest", False),
-                    "msgState": STATE_NAMES.get(it.get("summaryStatus"), ""),
-                }
-            )
         self._chats.sync(items)
 
     def _load_chat_info(self):
@@ -650,18 +690,16 @@ class Backend(QObject):
             return
         chat_type = chat.get("chatType")
         contacts = chat.get("contactIds", [])
-        is_multi = chat_type in ("Group", "OutBroadcast", "InBroadcast", "Mailinglist")
         description = ""
         if chat_type in ("Group", "OutBroadcast", "InBroadcast"):
             try:
                 description = self._rpc.get_chat_description(acc, self._chat) or ""
             except Exception:
-                description = ""
-        member_count = len([c for c in contacts if c != SELF_ID]) if chat_type == "OutBroadcast" else len(contacts)
+                pass
         if chat_type == "OutBroadcast":
-            members_text = f"{member_count} recipients"
+            members_text = f"{len([c for c in contacts if c != SELF_ID])} recipients"
         else:
-            members_text = f"{member_count} members"
+            members_text = f"{len(contacts)} members"
         if chat.get("isSelfTalk"):
             subtitle = "Messages I sent to myself"
         elif chat.get("isDeviceChat"):
@@ -677,10 +715,7 @@ class Backend(QObject):
         else:
             subtitle = members_text
         self_in = chat.get("selfInGroup", False)
-        # Unencrypted ("ad hoc") groups can't be managed; see FullChat.isEncrypted.
-        can_manage = chat.get("isEncrypted", False) and (
-            (chat_type == "Group" and self_in) or chat_type == "OutBroadcast"
-        )
+        is_special = chat.get("isSelfTalk") or chat.get("isDeviceChat")
         self._chat_info = {
             "chatId": self._chat,
             "name": chat.get("name", ""),
@@ -691,8 +726,10 @@ class Backend(QObject):
             "color": chat.get("color") or LINK_COLOR,
             "type": chat_type,
             "isGroup": chat_type == "Group",
-            "isMulti": is_multi,
-            "canManage": can_manage,
+            "isMulti": chat_type in MULTI_USER_CHATS,
+            # Unencrypted ("ad hoc") groups can't be managed; see FullChat.isEncrypted.
+            "canManage": chat.get("isEncrypted", False)
+            and ((chat_type == "Group" and self_in) or chat_type == "OutBroadcast"),
             "isEncrypted": chat.get("isEncrypted", False),
             "isContactRequest": chat.get("isContactRequest", False),
             "canSend": chat.get("canSend", False),
@@ -702,9 +739,20 @@ class Backend(QObject):
             "isSelfTalk": chat.get("isSelfTalk", False),
             "isDeviceChat": chat.get("isDeviceChat", False),
             "selfInGroup": self_in,
-            "contactId": contacts[0] if chat_type == "Single" and contacts and not chat.get("isSelfTalk") and not chat.get("isDeviceChat") else 0,
+            "contactId": contacts[0] if chat_type == "Single" and contacts and not is_special else 0,
         }
         self.chatInfoChanged.emit()
+
+    def _sender_name(self, m):
+        """Your name for own messages, else the sender's ("~name" for an overridden sender name)."""
+        if m.get("fromId") == SELF_ID:
+            return self._self_info.get("name") or "Me"
+        override = m.get("overrideSenderName")
+        return f"~{override}" if override else (m.get("sender") or {}).get("displayName", "")
+
+    def _own(self, is_self, key, other):
+        """`key` of your own profile info (e.g. name, avatar) if `is_self` and set, else `other`."""
+        return (self._self_info.get(key) if is_self else None) or other
 
     def _load_messages(self):
         if not self._chat:
@@ -716,15 +764,11 @@ class Backend(QObject):
         window = ids[-self._limit :]
         fetched = self._rpc.get_messages(acc, window) if window else {}
         self_name = self._self_info.get("name") or "Me"
-        self_avatar = self._self_info.get("avatar") or ""
 
         items = []
         prev = None
         fresh = []
-        for mid in window:
-            m = fetched.get(str(mid)) or fetched.get(mid)
-            if not m or m.get("kind") != "message":
-                continue
+        for mid, m in of_kind(fetched, window, "message"):
             ts = m.get("timestamp", 0)
             from_id = m.get("fromId", 0)
             outgoing = from_id == SELF_ID
@@ -732,9 +776,8 @@ class Backend(QObject):
             sender = m.get("sender") or {}
             override = m.get("overrideSenderName")
             if outgoing:
-                name, avatar = self_name, self_avatar
+                avatar = self._self_info.get("avatar") or ""
             else:
-                name = f"~{override}" if override else sender.get("displayName", "")
                 avatar = "" if override else sender.get("profileImage") or ""
             new_day = prev is None or day_key(prev["timestamp"]) != day_key(ts)
             show_header = not is_info and (
@@ -745,10 +788,10 @@ class Backend(QObject):
                 or ts - prev.get("timestamp", 0) > 300
             )
             quote = m.get("quote") or {}
-            quote_sender = quote.get("authorDisplayName") or ""
-            quoted = fetched.get(str(quote.get("messageId"))) if quote.get("messageId") else None
-            if quoted and quoted.get("fromId") == SELF_ID:
-                quote_sender = self_name
+            quoted = pick(fetched, quote["messageId"]) if quote.get("messageId") else None
+            quote_sender = (
+                self_name if quoted and quoted.get("fromId") == SELF_ID else quote.get("authorDisplayName") or ""
+            )
             reactions = (m.get("reactions") or {}).get("reactions") or []
             text = m.get("text") or ""
             view_type = m.get("viewType", "Text")
@@ -775,7 +818,7 @@ class Backend(QObject):
                     "plainText": text,
                     "emojiOnly": view_type == "Text" and is_emoji_only(text),
                     "senderId": from_id,
-                    "senderName": name,
+                    "senderName": self._sender_name(m),
                     "senderColor": sender.get("color") or LINK_COLOR,
                     "senderAvatar": avatar,
                     "outgoing": outgoing,
@@ -784,14 +827,14 @@ class Backend(QObject):
                     "daySeparator": day_label(ts) if new_day else "",
                     "showHeader": show_header,
                     "viewType": view_type,
-                    "file": QUrl.fromLocalFile(file).toString() if file else "",
+                    "file": file_url(file),
                     "fileName": m.get("fileName") or "",
                     "fileSize": human_size(m.get("fileBytes")),
                     "duration": m.get("duration")
                     or (self._durations.get(file) if view_type in ("Audio", "Voice") else 0),
                     "imgWidth": m.get("dimensionsWidth") or thumb_w,
                     "imgHeight": m.get("dimensionsHeight") or thumb_h,
-                    "thumbnail": QUrl.fromLocalFile(thumb).toString() if thumb else "",
+                    "thumbnail": file_url(thumb),
                     "quoteText": quote.get("text") or "",
                     "quoteSender": quote_sender,
                     "quoteColor": quote.get("authorDisplayColor") or LINK_COLOR,
@@ -814,7 +857,7 @@ class Backend(QObject):
                     "webxdcSummary": app.get("summary", ""),
                     # Info message posted by an app; clicking it opens the app.
                     "webxdcInfo": m.get("systemMessageType") == "WebxdcInfoMessage" and bool(m.get("parentId")),
-                    # Shared contact (vCard): shown as a contact card to start a chat from.
+                    # Shared contact (vCard), shown as a contact card.
                     "vcardName": vcard.get("displayName") or "",
                     "vcardAddr": vcard.get("addr") or "",
                     "vcardColor": vcard.get("color") or LINK_COLOR,
@@ -823,9 +866,11 @@ class Backend(QObject):
                     # Core refuses to pin info messages and messages that failed to send.
                     "canPin": not is_info and m.get("state") not in (19, 24),
                     # "… pinned a message": clicking it shows that message.
-                    "pinTargetId": (m.get("parentId") or 0)
-                    if m.get("systemMessageType") in ("MessagePinned", "MessageUnpinned")
-                    else 0,
+                    "pinTargetId": (
+                        (m.get("parentId") or 0)
+                        if m.get("systemMessageType") in ("MessagePinned", "MessageUnpinned")
+                        else 0
+                    ),
                 }
             )
             prev = m
@@ -845,40 +890,27 @@ class Backend(QObject):
             except Exception:
                 logging.exception("loading the pinned messages failed")
                 ids, fetched = [], {}
-            for mid in ids:
-                m = fetched.get(str(mid)) or fetched.get(mid)
-                if not m or m.get("kind") != "message":
-                    continue
+            for mid, m in of_kind(fetched, ids, "message"):
                 view_type = m.get("viewType", "Text")
                 file = m.get("file") or ""
-                thumb = ""
-                if view_type in ("Image", "Gif", "Sticker") and file:
-                    thumb = QUrl.fromLocalFile(file).toString()
-                elif view_type == "Video" and file:
-                    thumb = self._video_thumbnail(file)
+                if view_type in ("Image", "Gif", "Sticker"):
+                    thumb = file_url(file)
+                else:
+                    thumb = self._video_thumbnail(file) if view_type == "Video" and file else ""
                 app = self._webxdc_item(mid, file) if view_type == "Webxdc" else {}
-                # The type emoji is left out where a picture or the app's icon shows the type.
+                # No type emoji where a picture or the app's icon shows the type.
                 shows_type = bool(thumb) or view_type == "Webxdc"
                 try:
                     summary = self._rpc.get_message_summary_text(acc, mid, True, not shows_type, 200)
                 except Exception:
                     summary = m.get("text") or m.get("fileName") or view_type
-                if view_type == "Webxdc":
-                    summary = app.get("name") or summary
-                outgoing = m.get("fromId") == SELF_ID
-                sender = m.get("sender") or {}
-                override = m.get("overrideSenderName")
-                if outgoing:
-                    name = self._self_info.get("name") or "Me"
-                else:
-                    name = f"~{override}" if override else sender.get("displayName", "")
                 pinned.append(
                     {
                         "msgId": mid,
                         "viewType": view_type,
-                        "summary": summary,
-                        "senderName": name,
-                        "senderColor": sender.get("color") or LINK_COLOR,
+                        "summary": app.get("name") or summary,
+                        "senderName": self._sender_name(m),
+                        "senderColor": (m.get("sender") or {}).get("color") or LINK_COLOR,
                         "thumbnail": thumb,
                         "webxdcIcon": app.get("icon", ""),
                     }
@@ -895,8 +927,7 @@ class Backend(QObject):
 
     def _video_thumbnail(self, file):
         """file: URL of a video's thumbnail; "" while it is made (or if it can't be)."""
-        thumb = self._thumbnails.get(file)[0]
-        return QUrl.fromLocalFile(thumb).toString() if thumb else ""
+        return file_url(self._thumbnails.get(file)[0])
 
     def _webxdc_item(self, msg_id, file, acc=None):
         """Name, icon (file URL), summary and document of the app in a message."""
@@ -905,10 +936,9 @@ class Backend(QObject):
             info = self._rpc.get_webxdc_info(acc, msg_id)
         except Exception:
             return {"name": os.path.basename(file) if file else "App", "icon": "", "summary": "", "document": ""}
-        icon = icon_file(self._rpc, acc, msg_id, file, info.get("icon"))
         return {
             "name": info.get("name") or "App",
-            "icon": QUrl.fromLocalFile(icon).toString() if icon else "",
+            "icon": file_url(icon_file(self._rpc, acc, msg_id, file, info.get("icon"))),
             "summary": info.get("summary") or "",
             "document": info.get("document") or "",
         }
@@ -926,8 +956,8 @@ class Backend(QObject):
             {
                 "text": draft.get("text") or "",
                 "file": file,
-                "fileUrl": QUrl.fromLocalFile(file).toString() if file else "",
-                "fileName": draft.get("fileName") or (os.path.basename(file) if file else ""),
+                "fileUrl": file_url(file),
+                "fileName": draft.get("fileName") or os.path.basename(file),
                 "fileSize": human_size(draft.get("fileBytes")) if file else "",
                 "viewType": draft.get("viewType") or "File",
             }
@@ -939,18 +969,11 @@ class Backend(QObject):
         self._draft_dirty = False
         if not self._reply.get("editId"):
             quote = draft.get("quote") or {}
-            quote_text = quote.get("text") or ""
-            reply = (
-                {
-                    "msgId": quote["messageId"],
-                    "sender": quote.get("authorDisplayName") or "",
-                    "color": quote.get("authorDisplayColor") or LINK_COLOR,
-                    "text": quote_text.replace("\n", " ")[:200],
-                    "fullText": quote_text,
-                }
-                if quote.get("messageId")
-                else {}
-            )
+            text = quote.get("text") or ""
+            reply = {}
+            if quote.get("messageId"):
+                sender, color = quote.get("authorDisplayName") or "", quote.get("authorDisplayColor") or LINK_COLOR
+                reply = reply_item(quote["messageId"], sender, color, text, text)
             if reply != self._reply:
                 self._reply = reply
                 self.replyChanged.emit()
@@ -958,8 +981,7 @@ class Backend(QObject):
         self.draftReplaced.emit()
 
     def save_draft(self):
-        """Store the composer's unsent text (with the reply and the attached file) as the
-        current chat's draft in core, if it was edited since the draft was loaded."""
+        """Save the composer's text, reply and file as the chat's draft, if edited since loaded."""
         if not self._draft_dirty:
             return
         self._draft_dirty = False
@@ -986,7 +1008,7 @@ class Backend(QObject):
 
     @Slot(str)
     def setComposerText(self, text):
-        """The composer's text, kept so it can be saved as draft (see save_draft())."""
+        """The composer's text, to save as draft (see save_draft())."""
         # While editing a message, the composer holds that message's text, not the draft.
         if not self._chat or self._reply.get("editId") or text == self._composer_text:
             return
@@ -1003,25 +1025,31 @@ class Backend(QObject):
         except Exception:
             logging.exception("marking messages seen failed")
 
+    def _reset_composer(self):
+        self._reply = {}
+        self._composer_text = ""
+        self._draft_dirty = False
+
     def _select_account(self, acc):
         self.save_draft()
         self._acc = acc
         self._chat = 0
         self._archived = False
         self._query = ""
-        self._reply = {}
         self._draft = {}
-        self._composer_text = ""
-        self._draft_dirty = False
+        self._reset_composer()
         self._rpc.select_account(acc)
         self._load_self()
         self._set_login(busy=False, progress=0, status="", error="")
-        self.accountChanged.emit()
-        self.chatChanged.emit()
-        self.archivedChanged.emit()
-        self.replyChanged.emit()
-        self.draftChanged.emit()
-        self.draftReplaced.emit()
+        for signal in (
+            self.accountChanged,
+            self.chatChanged,
+            self.archivedChanged,
+            self.replyChanged,
+            self.draftChanged,
+            self.draftReplaced,
+        ):
+            signal.emit()
         self._load_connectivity()
         self._load_accounts()
         self._load_chats()
@@ -1071,9 +1099,7 @@ class Backend(QObject):
         self.save_draft()
         self._chat = chat_id
         self._limit = PAGE_SIZE
-        self._reply = {}
-        self._composer_text = ""
-        self._draft_dirty = False
+        self._reset_composer()
         self.replyChanged.emit()
         self.chatChanged.emit()
         self._load_chat_info()
@@ -1083,8 +1109,8 @@ class Backend(QObject):
 
     @Slot(int)
     def selectAdjacentChat(self, step):
-        """Select the chat `step` rows above (negative) or below the current one in the chat list."""
-        ids = [it["chatId"] for it in self._chats._items if not it["isArchiveLink"]]
+        """Select the chat `step` rows below (negative: above) the current one, wrapping around."""
+        ids = [it["chatId"] for it in self._chats.items() if not it["isArchiveLink"]]
         if not ids:
             return
         if self._chat in ids:
@@ -1099,10 +1125,16 @@ class Backend(QObject):
         try:
             archived = self._rpc.get_basic_chat_info(self._acc, chat_id).get("archived", False)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return
+            return self._fail(e)
         if archived != self._archived:
             self.setShowArchived(archived)
+        self.selectChat(chat_id)
+
+    def _open_new_chat(self, chat_id):
+        """Show a just created (so not archived) chat."""
+        if self._archived:
+            self.setShowArchived(False)
+        self._load_chats()
         self.selectChat(chat_id)
 
     @Slot(int, int)
@@ -1119,8 +1151,7 @@ class Backend(QObject):
         try:
             ids = self._rpc.get_message_ids(self._acc, self._chat, False, False)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return False
+            return self._fail(e, False)
         if msg_id not in ids:
             return False
         needed = len(ids) - ids.index(msg_id)
@@ -1139,8 +1170,7 @@ class Backend(QObject):
             ids = sorted(self._rpc.search_messages(acc, query, self._chat))[-SEARCH_LIMIT:]
             found = self._rpc.message_ids_to_search_results(acc, ids) if ids else {}
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return []
+            return self._fail(e, [])
         results = []
         for r in found.values():
             mine = r.get("authorId") == SELF_ID
@@ -1149,9 +1179,9 @@ class Backend(QObject):
                 {
                     "msgId": r["id"],
                     "timestamp": ts,
-                    "senderName": (self._self_info.get("name") if mine else None) or r.get("authorName", ""),
+                    "senderName": self._own(mine, "name", r.get("authorName", "")),
                     "senderColor": r.get("authorColor") or LINK_COLOR,
-                    "senderAvatar": (self._self_info.get("avatar") if mine else None) or r.get("authorProfileImage") or "",
+                    "senderAvatar": self._own(mine, "avatar", r.get("authorProfileImage") or ""),
                     "time": search_time(ts),
                     "fullTime": full_time(ts),
                     "snippet": search_snippet(r.get("message") or "", query, LINK_COLOR),
@@ -1177,16 +1207,10 @@ class Backend(QObject):
                 chats[chat_id] = {}
         chat = chats[chat_id]
         outgoing = m.get("fromId") == SELF_ID
-        sender = m.get("sender") or {}
-        override = m.get("overrideSenderName")
-        if outgoing:
-            sender_name = self._self_info.get("name") or "Me"
-        else:
-            sender_name = f"~{override}" if override else sender.get("displayName", "")
+        sender_name = self._sender_name(m)
         chat_name = chat.get("name", "")
-        is_multi = chat.get("chatType") in MULTI_USER_CHATS
         # Who posted it, and where: for the "all chats" view (groups, or own messages).
-        if is_multi:
+        if chat.get("chatType") in MULTI_USER_CHATS:
             posted_where = f"{sender_name} in {chat_name}"
         elif outgoing and not chat.get("isSelfTalk"):
             posted_where = f"{sender_name} to {chat_name}"
@@ -1199,9 +1223,9 @@ class Backend(QObject):
             "postedBy": sender_name,
             "postedWhere": posted_where,
             "senderName": sender_name,
-            "senderColor": sender.get("color") or LINK_COLOR,
+            "senderColor": (m.get("sender") or {}).get("color") or LINK_COLOR,
             "viewType": view_type,
-            "file": QUrl.fromLocalFile(file).toString() if file else "",
+            "file": file_url(file),
             "fileName": m.get("fileName") or os.path.basename(file),
             "fileSize": human_size(m.get("fileBytes")),
             "thumbnail": self._video_thumbnail(file) if view_type == "Video" else "",
@@ -1216,72 +1240,47 @@ class Backend(QObject):
 
     @Slot(int, result="QVariantList")
     def chatImages(self, chat_id):
-        """The images, GIFs and videos in a chat (0: all chats), oldest first, for the image viewer."""
+        """Images, GIFs and videos of a chat (0: all chats), oldest first, for the image viewer."""
         acc = self._acc
         try:
             ids = self._rpc.get_chat_media(acc, chat_id or None, "Image", "Gif", "Video")
             fetched = self._rpc.get_messages(acc, ids) if ids else {}
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return []
+            return self._fail(e, [])
         chats = {}
-        items = []
-        for mid in ids:
-            m = fetched.get(str(mid)) or fetched.get(mid) or {}
-            if m.get("kind") == "message" and m.get("file"):
-                items.append(self._media_item(m, chats))
-        return items
+        return [self._media_item(m, chats) for _, m in of_kind(fetched, ids, "message") if m.get("file")]
 
     @Slot(int, result="QVariantMap")
     def chatMedia(self, chat_id):
-        """Apps, images & videos, audio and files of a chat (0: all chats), newest first,
-        for the media dialog."""
+        """Apps, images & videos, audio and files of a chat (0: all chats), newest first, for the media dialog."""
         acc = self._acc
-        tabs = {}
         try:
-            for tab, types in MEDIA_TABS.items():
-                tabs[tab] = list(reversed(self._rpc.get_chat_media(acc, chat_id or None, *types)))
+            tabs = {
+                tab: list(reversed(self._rpc.get_chat_media(acc, chat_id or None, *types)))
+                for tab, types in MEDIA_TABS.items()
+            }
             all_ids = [i for ids in tabs.values() for i in ids]
             fetched = self._rpc.get_messages(acc, all_ids) if all_ids else {}
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return {}
+            return self._fail(e, {})
         chats = {}
-        out = {}
-        for tab, ids in tabs.items():
-            items = []
-            for mid in ids:
-                m = fetched.get(str(mid)) or fetched.get(mid)
-                if m and m.get("kind") == "message":
-                    items.append(self._media_item(m, chats))
-            out[tab] = items
-        return out
+        return {
+            tab: [self._media_item(m, chats) for _, m in of_kind(fetched, ids, "message")] for tab, ids in tabs.items()
+        }
 
     @Slot(str, result="QVariantList")
     def searchChats(self, query):
         """Chats matching `query` (all chats incl. archived when empty) for the Ctrl+K switcher."""
         acc = self._acc
         try:
-            entries = self._rpc.get_chatlist_entries(acc, 0x02, query.strip() or None, None)
-            fetched = self._rpc.get_chatlist_items_by_entries(acc, entries[:50]) if entries else {}
+            entries = self._rpc.get_chatlist_entries(acc, NO_SPECIALS, query.strip() or None, None)[:50]
+            fetched = self._rpc.get_chatlist_items_by_entries(acc, entries) if entries else {}
         except Exception:
             return []
-        results = []
-        for cid in entries[:50]:
-            it = fetched.get(str(cid)) or fetched.get(cid)
-            if not it or it.get("kind") != "ChatListItem":
-                continue
-            results.append(
-                {
-                    "chatId": cid,
-                    "name": it.get("name", ""),
-                    "avatar": it.get("avatarPath") or "",
-                    "color": it.get("color") or LINK_COLOR,
-                    "unread": it.get("freshMessageCounter", 0),
-                    "archived": it.get("isArchived", False),
-                }
-            )
-        return results
+        return [
+            {**chat_item(cid, it), "unread": it.get("freshMessageCounter", 0), "archived": it.get("isArchived", False)}
+            for cid, it in of_kind(fetched, entries, "ChatListItem")
+        ]
 
     @Slot(bool)
     def setShowArchived(self, value):
@@ -1313,10 +1312,15 @@ class Backend(QObject):
 
     # ---------------------------------------------------------------- sending
 
+    def _with_quote(self, data):
+        if self._reply.get("msgId"):
+            data["quotedMessageId"] = self._reply["msgId"]
+        return data
+
     @Slot(str, result=bool)
     def sendText(self, text):
         """Send the composer's text (and the draft's file), or save the message being edited.
-        False if that failed; the composer then keeps the text."""
+        False on failure; the composer then keeps the text."""
         text = text.strip()
         edit_id = self._reply.get("editId")
         draft_file = "" if edit_id else self._draft.get("file", "")
@@ -1326,8 +1330,7 @@ class Backend(QObject):
             try:
                 self._rpc.send_edit_request(self._acc, edit_id, text)
             except Exception as e:
-                self.notice.emit(error_text(e))
-                return False
+                return self._fail(e, False)
             self.clearReply()
             return True
         data = {"text": text}
@@ -1337,13 +1340,10 @@ class Backend(QObject):
                 filename=self._draft.get("fileName") or os.path.basename(draft_file),
                 viewtype=self._draft.get("viewType") or "File",
             )
-        if self._reply.get("msgId"):
-            data["quotedMessageId"] = self._reply["msgId"]
         try:
-            self._rpc.send_msg(self._acc, self._chat, data)
+            self._rpc.send_msg(self._acc, self._chat, self._with_quote(data))
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return False
+            return self._fail(e, False)
         # Sent: the draft (text, file and reply) is done with.
         self._call(self._rpc.remove_draft, self._acc, self._chat)
         self._draft = {}
@@ -1375,13 +1375,7 @@ class Backend(QObject):
         if not path or not self._chat:
             return
         acc, chat = self._acc, self._chat
-        data = {
-            "file": path,
-            "filename": os.path.basename(path),
-            "viewtype": view_type_for(path),
-        }
-        if self._reply.get("msgId"):
-            data["quotedMessageId"] = self._reply["msgId"]
+        data = self._with_quote({"file": path, "filename": os.path.basename(path), "viewtype": view_type_for(path)})
         self.clearReply()
         self._async(lambda: self._rpc.send_msg(acc, chat, data))
 
@@ -1406,10 +1400,8 @@ class Backend(QObject):
 
     @Slot(result=str)
     def editLastMessage(self):
-        for it in self._messages.items():
-            if it["canEdit"]:
-                return self.startEdit(it["msgId"])
-        return ""
+        it = next((it for it in self._messages.items() if it["canEdit"]), None)
+        return self.startEdit(it["msgId"]) if it else ""
 
     @Slot()
     def clearReply(self):
@@ -1426,25 +1418,20 @@ class Backend(QObject):
         self.replyChanged.emit()
         self._load_draft()
 
+    def _message_item(self, msg_id):
+        return next((it for it in self._messages.items() if it["msgId"] == msg_id), None)
+
     def _quote_info(self, msg_id):
-        for it in self._messages.items():
-            if it["msgId"] == msg_id:
-                text = it["plainText"] or it["fileName"] or it["viewType"]
-                return {
-                    "msgId": msg_id,
-                    "sender": it["senderName"],
-                    "color": it["senderColor"],
-                    "text": text.replace("\n", " ")[:200],
-                    "fullText": it["plainText"],
-                }
-        return {}
+        it = self._message_item(msg_id)
+        if not it:
+            return {}
+        text = it["plainText"] or it["fileName"] or it["viewType"]
+        return reply_item(msg_id, it["senderName"], it["senderColor"], text, it["plainText"])
 
     @Slot(int, str)
     def react(self, msg_id, emoji):
-        mine = []
-        for it in self._messages.items():
-            if it["msgId"] == msg_id:
-                mine = [r["emoji"] for r in it["reactions"] if r["mine"]]
+        it = self._message_item(msg_id)
+        mine = [r["emoji"] for r in it["reactions"] if r["mine"]] if it else []
         self._call(self._rpc.send_reaction, self._acc, msg_id, [] if emoji in mine else [emoji])
 
     @Slot(int)
@@ -1458,8 +1445,7 @@ class Backend(QObject):
         try:
             self._rpc.forward_messages(self._acc, [msg_id], chat_id)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return
+            return self._fail(e)
         self.openChat(chat_id)
 
     @Slot(int, bool)
@@ -1485,31 +1471,12 @@ class Backend(QObject):
             contacts = self._rpc.get_contacts_by_ids(acc, [r["contactId"] for r in receipts]) if receipts else {}
             info = self._rpc.get_message_info(acc, msg_id)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return {}
+            return self._fail(e, {})
         outgoing = m.get("fromId") == SELF_ID
         sender = m.get("sender") or {}
-        if outgoing:
-            sender_name = self._self_info.get("name") or "Me"
-            sender_avatar = self._self_info.get("avatar") or ""
-        else:
-            sender_name = sender.get("displayName", "")
-            sender_avatar = sender.get("profileImage") or ""
-        state = m.get("state")
-        state_text = {
-            10: "Fresh",
-            13: "Noticed",
-            16: "Seen",
-            18: "Preparing",
-            19: "Draft",
-            20: "Sending",
-            24: "Failed",
-            26: "Delivered",
-            28: "Read",
-        }.get(state, str(state))
         read_by = []
         for r in sorted(receipts, key=lambda r: r["timestamp"]):
-            c = contacts.get(str(r["contactId"])) or contacts.get(r["contactId"]) or {}
+            c = pick(contacts, r["contactId"]) or {}
             read_by.append(
                 {
                     "contactId": r["contactId"],
@@ -1521,16 +1488,17 @@ class Backend(QObject):
                 }
             )
         received = m.get("receivedTimestamp") or 0
+        state = m.get("state")
         return {
             "msgId": msg_id,
             "outgoing": outgoing,
             "senderId": m.get("fromId") or 0,
-            "senderName": sender_name,
-            "senderAvatar": sender_avatar,
+            "senderName": (self._self_info.get("name") or "Me") if outgoing else sender.get("displayName", ""),
+            "senderAvatar": self._self_info.get("avatar") or "" if outgoing else sender.get("profileImage") or "",
             "senderColor": sender.get("color") or LINK_COLOR,
             "sent": dialog_time(m.get("timestamp", 0)),
             "received": dialog_time(received) if received and not outgoing else "",
-            "state": state_text,
+            "state": STATE_TEXTS.get(state, str(state)),
             "encrypted": bool(m.get("showPadlock")),
             "error": m.get("error") or "",
             "readBy": read_by,
@@ -1539,8 +1507,7 @@ class Backend(QObject):
 
     @Slot(int, str, str)
     def saveFile(self, msg_id, source, url):
-        """Save a message's file to `url`; with `msg_id` 0, a copy of the local file
-        `source` (e.g. an avatar)."""
+        """Save a message's file to `url`; with `msg_id` 0, a copy of the local file `source` (e.g. an avatar)."""
         path = local_path(url)
         if not path or not (msg_id or source):
             return
@@ -1550,7 +1517,7 @@ class Backend(QObject):
             else:
                 shutil.copyfile(source, path)
         except Exception as e:
-            self.notice.emit(error_text(e))
+            self._fail(e)
         else:
             self.notice.emit(f"Saved to {path}")
 
@@ -1558,17 +1525,10 @@ class Backend(QObject):
     def emojiNames(self, emojis):
         """Lower-case Unicode names for emoji (sequences joined), used by the emoji search."""
         names = []
-        for e in emojis:
-            parts = []
-            for ch in str(e):
-                if ch in "\ufe0f\ufe0e\u200d\u20e3":
-                    continue
-                try:
-                    parts.append(unicodedata.name(ch))
-                except ValueError:
-                    pass
-            name = " ".join(parts).lower().replace(" sign", "")
-            names.append(f"{name} {EMOJI_KEYWORDS.get(str(e), '')}".strip())
+        for e in map(str, emojis):
+            parts = (unicodedata.name(ch, "") for ch in e if ch not in "\ufe0f\ufe0e\u200d\u20e3")
+            name = " ".join(filter(None, parts)).lower().replace(" sign", "")
+            names.append(f"{name} {EMOJI_KEYWORDS.get(e, '')}".strip())
         return names
 
     @Slot(str)
@@ -1586,8 +1546,7 @@ class Backend(QObject):
 
     @Slot(str, result=str)
     def fileUrl(self, path):
-        """file: URL for a local path (e.g. an avatar), "" for none."""
-        return QUrl.fromLocalFile(path).toString() if path else ""
+        return file_url(path)
 
     @Slot(result=str)
     def clipboardText(self):
@@ -1607,25 +1566,19 @@ class Backend(QObject):
         acc = self._acc
         try:
             if "@" in text and ":" not in text:
-                contact = self._rpc.create_contact(acc, text, None)
-                chat = self._rpc.create_chat_by_contact_id(acc, contact)
+                chat = self._rpc.create_chat_by_contact_id(acc, self._rpc.create_contact(acc, text, None))
             else:
                 qr = self._rpc.check_qr(acc, text)
                 kind = qr.get("kind")
-                if kind in ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast"):
+                if kind in JOIN_KINDS:
                     chat = self._rpc.secure_join(acc, text)
-                elif kind == "addr":
-                    chat = self._rpc.create_chat_by_contact_id(acc, qr["contact_id"])
-                elif kind == "fprOk":
+                elif kind in ("addr", "fprOk"):
                     chat = self._rpc.create_chat_by_contact_id(acc, qr["contact_id"])
                 else:
                     return f"This link can't be used to start a chat ({kind})"
         except Exception as e:
             return error_text(e)
-        if self._archived:
-            self.setShowArchived(False)
-        self._load_chats()
-        self.selectChat(chat)
+        self._open_new_chat(chat)
         return ""
 
     @Slot(str, result=str)
@@ -1637,10 +1590,7 @@ class Backend(QObject):
             chat = self._rpc.create_group_chat(self._acc, name, False)
         except Exception as e:
             return error_text(e)
-        if self._archived:
-            self.setShowArchived(False)
-        self._load_chats()
-        self.selectChat(chat)
+        self._open_new_chat(chat)
         return ""
 
     def _contact_item(self, c):
@@ -1661,16 +1611,13 @@ class Backend(QObject):
             ids = self._rpc.get_chat_contacts(self._acc, self._chat)
             contacts = self._rpc.get_contacts_by_ids(self._acc, ids) if ids else {}
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return []
+            return self._fail(e, [])
         items = []
         for cid in ids:
-            c = contacts.get(str(cid)) or contacts.get(cid)
-            if c:
+            if c := pick(contacts, cid):
                 item = self._contact_item(c)
-                if item["isSelf"]:
-                    item["name"] = self._self_info.get("name") or item["name"]
-                    item["avatar"] = self._self_info.get("avatar") or item["avatar"]
+                item["name"] = self._own(item["isSelf"], "name", item["name"])
+                item["avatar"] = self._own(item["isSelf"], "avatar", item["avatar"])
                 items.append(item)
         items.sort(key=lambda it: (not it["isSelf"], it["name"].lower()))
         return items
@@ -1679,43 +1626,32 @@ class Backend(QObject):
     def contactInfo(self, contact_id):
         """Data for the user info dialog."""
         acc = self._acc
+        is_self = contact_id == SELF_ID
         try:
             c = self._rpc.get_contact(acc, contact_id)
             chat_ids = []
             dm_chat = None
-            if contact_id != SELF_ID:
+            if not is_self:
                 dm_chat = self._rpc.get_chat_id_by_contact_id(acc, contact_id)
                 # Non-archived chats with this contact; the 1:1 chat always first.
-                chat_ids = self._rpc.get_chatlist_entries(acc, 0x02, None, contact_id)
+                chat_ids = self._rpc.get_chatlist_entries(acc, NO_SPECIALS, None, contact_id)
                 if dm_chat:
                     chat_ids.insert(0, dm_chat)
                 chat_ids = list(dict.fromkeys(chat_ids))
-            groups = []
-            if chat_ids:
-                fetched = self._rpc.get_chatlist_items_by_entries(acc, chat_ids)
-                for cid in chat_ids:
-                    it = fetched.get(str(cid)) or fetched.get(cid) or {}
-                    if it.get("kind") == "ChatListItem" and not it.get("isArchived"):
-                        groups.append(
-                            {
-                                "chatId": cid,
-                                "name": it.get("name", ""),
-                                "avatar": it.get("avatarPath") or "",
-                                "color": it.get("color") or LINK_COLOR,
-                            }
-                        )
+            fetched = self._rpc.get_chatlist_items_by_entries(acc, chat_ids) if chat_ids else {}
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return {}
-        is_self = contact_id == SELF_ID
+            return self._fail(e, {})
+        groups = [
+            chat_item(cid, it) for cid, it in of_kind(fetched, chat_ids, "ChatListItem") if not it.get("isArchived")
+        ]
         last_seen = c.get("lastSeen") or 0
         return {
             "contactId": contact_id,
             "isSelf": is_self,
-            "name": (self._self_info.get("name") if is_self else None) or c.get("displayName", ""),
+            "name": self._own(is_self, "name", c.get("displayName", "")),
             "authName": c.get("authName", ""),
             "localName": c.get("name", "") if c.get("name") != c.get("authName") else "",
-            "avatar": (self._self_info.get("avatar") if is_self else None) or c.get("profileImage") or "",
+            "avatar": self._own(is_self, "avatar", c.get("profileImage") or ""),
             "color": c.get("color") or LINK_COLOR,
             "status": c.get("status", ""),
             "lastSeen": dialog_time(last_seen) if last_seen else "",
@@ -1731,10 +1667,7 @@ class Backend(QObject):
     def openContactChat(self, contact_id):
         chat = self._call(self._rpc.create_chat_by_contact_id, self._acc, contact_id)
         if chat:
-            if self._archived:
-                self.setShowArchived(False)
-            self._load_chats()
-            self.selectChat(chat)
+            self._open_new_chat(chat)
 
     @Slot(int)
     def openVcardChat(self, msg_id):
@@ -1748,8 +1681,7 @@ class Backend(QObject):
                 return
             chat = self._rpc.create_chat_by_contact_id(acc, ids[0])
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return
+            return self._fail(e)
         self._load_chats()
         self.openChat(chat)
 
@@ -1772,8 +1704,7 @@ class Backend(QObject):
                     f.write(vcard)
                 self._rpc.send_msg(acc, chat_id, {"file": path, "filename": f"{name}.vcf", "viewtype": "Vcard"})
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return
+            return self._fail(e)
         self.openChat(chat_id)
 
     @Slot(int, str)
@@ -1801,8 +1732,7 @@ class Backend(QObject):
             members = set(self._rpc.get_chat_contacts(self._acc, self._chat))
             contacts = self._rpc.get_contacts(self._acc, 0, query.strip() or None)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return []
+            return self._fail(e, [])
         return [self._contact_item(c) for c in contacts if c.get("id") not in members and c.get("id") != SELF_ID]
 
     @Slot(int)
@@ -1818,8 +1748,7 @@ class Backend(QObject):
     @Slot(str)
     def setChatImage(self, url):
         """Set (file URL) or remove (empty string) the current group's/channel's picture."""
-        path = local_path(url)
-        self._call(self._rpc.set_chat_profile_image, self._acc, self._chat, path or None)
+        self._call(self._rpc.set_chat_profile_image, self._acc, self._chat, local_path(url) or None)
         self._load_chat_info()
         self._load_chats()
 
@@ -1836,15 +1765,13 @@ class Backend(QObject):
 
     def _invite_data(self, chat):
         link = self._rpc.get_chat_securejoin_qr_code(self._acc, chat)
-        svg = self._rpc.create_qr_svg(link)
-        return {"link": link, "qrImage": qr_image_url(svg)}
+        return {"link": link, "qrImage": qr_image_url(self._rpc.create_qr_svg(link))}
 
     def _show_invite(self, chat, title, text):
         try:
             data = self._invite_data(chat)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return
+            return self._fail(e)
         self.inviteRequested.emit({"title": title, "text": text, "group": chat is not None, **data})
 
     @Slot(result="QVariantMap")
@@ -1853,8 +1780,7 @@ class Backend(QObject):
         try:
             return self._invite_data(None)
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return {}
+            return self._fail(e, {})
 
     # ---------------------------------------------------------------- scanned / pasted codes
 
@@ -1875,55 +1801,17 @@ class Backend(QObject):
         except Exception as e:
             return {"kind": "error", "title": "Unknown code", "text": error_text(e), "action": ""}
         kind = qr.get("kind")
-        name = self._contact_name(qr["contact_id"]) if "contact_id" in qr else ""
-        info = {"kind": kind, "title": "", "text": "", "action": "", "data": text}
-        if kind == "askVerifyContact":
-            info.update(title=f"Chat with {name}?", text="Start an end-to-end encrypted chat.", action="Start chat")
-        elif kind == "askVerifyGroup":
-            info.update(
-                title=f"Join “{qr.get('grpname', '')}”?",
-                text=f"Invited by {name}.",
-                action="Join group",
-            )
-        elif kind == "askJoinBroadcast":
-            info.update(title=f"Join channel “{qr.get('name', '')}”?", text=f"By {name}.", action="Join channel")
-        elif kind in ("fprOk", "addr"):
-            info.update(title=f"Chat with {name}?", action="Start chat")
-        elif kind in ("account", "login"):
-            where = qr.get("domain") or qr.get("address", "")
-            info.update(
-                title="Add relay?",
-                text=f"Use {where} as an additional relay for this profile.",
-                action="Add relay",
-            )
-        elif kind == "backup2":
-            info.update(
-                title="Set up a second device?",
-                text="Copy the profile from the other device into a new profile here. "
-                "Both devices need to be on the same network.",
-                action="Add as new profile",
-            )
-        elif kind == "backupTooNew":
-            info.update(title="Can't add this device", text="The other device uses a newer Delta Chat version.")
-        elif kind == "url":
-            info.update(title="Link", text=qr.get("url", ""), action="Open link")
-        elif kind == "text":
-            info.update(title="Text", text=qr.get("text", ""), action="Copy text")
-        elif kind == "proxy":
-            info.update(title="Use proxy?", text=qr.get("url", ""), action="Use proxy")
-        elif kind.startswith("withdraw"):
-            info.update(
-                title="Withdraw this invite code?",
-                text="It can no longer be used to contact you or join.",
-                action="Withdraw",
-            )
-        elif kind.startswith("revive"):
-            info.update(title="Re-activate this invite code?", text="It can be used again.", action="Activate")
-        elif kind == "webrtcInstance":
-            info.update(title="Video chat server", text=qr.get("domain", ""), action="Use server")
-        else:
-            info.update(title="Unsupported code", text=kind or "")
-        return info
+        key = kind if kind in QR_INFO else next((p for p in ("withdraw", "revive") if kind.startswith(p)), None)
+        if key not in QR_INFO:
+            return {"kind": kind, "title": "Unsupported code", "text": kind or "", "action": "", "data": text}
+        values = defaultdict(
+            str,
+            qr,
+            contact=self._contact_name(qr["contact_id"]) if "contact_id" in qr else "",
+            where=qr.get("domain") or qr.get("address", ""),
+        )
+        title, info, action = (s.format_map(values) for s in QR_INFO[key])
+        return {"kind": kind, "title": title, "text": info, "action": action, "data": text}
 
     @Slot(str, result=str)
     def applyQr(self, text):
@@ -1933,7 +1821,7 @@ class Backend(QObject):
         acc = self._acc
         text = text.strip()
         try:
-            if kind in ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast"):
+            if kind in JOIN_KINDS:
                 chat = self._rpc.secure_join(acc, text)
             elif kind in ("fprOk", "addr"):
                 chat = self._rpc.create_chat_by_contact_id(acc, self._rpc.check_qr(acc, text)["contact_id"])
@@ -1956,10 +1844,7 @@ class Backend(QObject):
                 return info.get("text") or "This code can't be used here."
         except Exception as e:
             return error_text(e)
-        if self._archived:
-            self.setShowArchived(False)
-        self._load_chats()
-        self.selectChat(chat)
+        self._open_new_chat(chat)
         return ""
 
     def _receive_backup(self, qr):
@@ -1981,7 +1866,7 @@ class Backend(QObject):
             except Exception:
                 logging.exception("removing half-imported profile failed")
             self._load_accounts()
-            self.notice.emit(error_text(e))
+            self._fail(e)
 
         self._load_accounts()
         self._async(run, done, failed)
@@ -1989,10 +1874,9 @@ class Backend(QObject):
     @Slot()
     def showGroupInvite(self):
         """Invite QR code + link for the current group (opens the QR dialog)."""
-        name = self._chat_info.get("name", "")
         self._show_invite(
             self._chat,
-            f"Invite to {name}",
+            f"Invite to {self._chat_info.get('name', '')}",
             "Anyone who scans this code or opens the link joins the group.",
         )
 
@@ -2027,7 +1911,7 @@ class Backend(QObject):
             if chat.get("chatType") in ("Group", "InBroadcast") and chat.get("selfInGroup"):
                 self._rpc.leave_group(self._acc, chat_id)
         except Exception as e:
-            self.notice.emit(error_text(e))
+            self._fail(e)
         self._call(self._rpc.delete_chat, self._acc, chat_id)
         if chat_id == self._chat:
             self.selectChat(0)
@@ -2052,18 +1936,22 @@ class Backend(QObject):
 
     # ---------------------------------------------------------------- profile & accounts
 
-    @Slot(str)
-    def setDisplayName(self, name):
-        self._call(self._rpc.set_config, self._acc, "displayname", name.strip() or None)
+    def _set_profile(self, key, value):
+        self._call(self._rpc.set_config, self._acc, key, value or None)
         self._load_self()
         self._load_accounts()
 
+    def _set_display_name(self, name):
+        if name.strip():
+            self._call(self._rpc.set_config, self._acc, "displayname", name.strip())
+
+    @Slot(str)
+    def setDisplayName(self, name):
+        self._set_profile("displayname", name.strip())
+
     @Slot(str)
     def setAvatar(self, url):
-        path = local_path(url)
-        self._call(self._rpc.set_config, self._acc, "selfavatar", path or None)
-        self._load_self()
-        self._load_accounts()
+        self._set_profile("selfavatar", local_path(url))
 
     @Slot()
     def addAccount(self):
@@ -2089,12 +1977,9 @@ class Backend(QObject):
     def removeAccount(self, acc):
         self._call(self._rpc.remove_account, acc)
         try:
-            ids = self._rpc.get_all_account_ids()
-            if not ids:
-                ids = [self._rpc.add_account()]
+            ids = self._rpc.get_all_account_ids() or [self._rpc.add_account()]
         except Exception as e:
-            self.notice.emit(error_text(e))
-            return
+            return self._fail(e)
         if acc == self._acc or self._acc not in ids:
             self._select_account(ids[0])
         else:
@@ -2124,16 +2009,14 @@ class Backend(QObject):
     @Slot(str, str)
     def createProfile(self, name, relay):
         """New chatmail profile, on the fastest relay or on `relay` (domain or DCACCOUNT: link)."""
-        if name.strip():
-            self._call(self._rpc.set_config, self._acc, "displayname", name.strip())
+        self._set_display_name(name)
         relay = relay.strip()
         link = None
-        if relay:
-            if relay.lower().startswith(("dcaccount:", "dclogin:")):
-                link = relay
-            else:
-                domain = relay.split("://", 1)[-1].strip("/").split("/")[0]
-                link = f"DCACCOUNT:https://{domain}/new"
+        if relay.lower().startswith(("dcaccount:", "dclogin:")):
+            link = relay
+        elif relay:
+            domain = relay.split("://", 1)[-1].strip("/").split("/")[0]
+            link = f"DCACCOUNT:https://{domain}/new"
         self._configure("Creating profile…", lambda acc: self._rpc.init_transports(acc, link))
 
     @Slot(str, str)
@@ -2156,17 +2039,12 @@ class Backend(QObject):
             kind = self._rpc.check_qr(self._acc, link).get("kind")
         except Exception as e:
             return {"kind": "error", "ok": False, "text": error_text(e)}
-        texts = {
-            "account": "Creates a new profile on this relay.",
-            "login": "Logs in to this email account.",
-            "askVerifyContact": "Creates a new profile and starts a chat with the person who invited you.",
-            "askVerifyGroup": "Creates a new profile and joins the group.",
-            "askJoinBroadcast": "Creates a new profile and joins the channel.",
-            "backup2": "Copies your profile from the other device (second device).",
-            "backupTooNew": "The other device uses a newer Delta Chat version.",
+        ok = kind in LOGIN_LINK_TEXTS and kind != "backupTooNew"
+        return {
+            "kind": kind,
+            "ok": ok,
+            "text": LOGIN_LINK_TEXTS.get(kind, "This code can't be used to set up a profile."),
         }
-        ok = kind in texts and kind != "backupTooNew"
-        return {"kind": kind, "ok": ok, "text": texts.get(kind, "This code can't be used to set up a profile.")}
 
     @Slot(str, str)
     def loginWithLink(self, link, name):
@@ -2174,16 +2052,13 @@ class Backend(QObject):
         link = link.strip()
         kind = self.checkLoginLink(link).get("kind")
         if kind == "backup2":
-            self._configure(
-                "Copying profile from the other device…", lambda acc: self._rpc.get_backup(acc, link)
-            )
+            self._configure("Copying profile from the other device…", lambda acc: self._rpc.get_backup(acc, link))
             return
-        if name.strip():
-            self._call(self._rpc.set_config, self._acc, "displayname", name.strip())
+        self._set_display_name(name)
 
         def job(acc):
             self._rpc.init_transports(acc, link)
-            if kind in ("askVerifyContact", "askVerifyGroup", "askJoinBroadcast"):
+            if kind in JOIN_KINDS:
                 self._rpc.start_io(acc)
                 self._rpc.secure_join(acc, link)
 
@@ -2193,6 +2068,7 @@ class Backend(QObject):
     def importBackup(self, url):
         """Restore a profile from a backup file (.tar exported by Delta Chat)."""
         path = local_path(url)
-        if not path:
-            return
-        self._configure(f"Importing {os.path.basename(path)}…", lambda acc: self._rpc.import_backup(acc, path, None))
+        if path:
+            self._configure(
+                f"Importing {os.path.basename(path)}…", lambda acc: self._rpc.import_backup(acc, path, None)
+            )

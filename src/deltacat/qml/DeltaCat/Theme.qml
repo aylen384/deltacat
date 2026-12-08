@@ -11,7 +11,6 @@ QtObject {
     readonly property color base: dark ? "#202228" : "#f2f2f2"
     readonly property color alternateBase: dark ? "#363b44" : "#eceef1"
     readonly property color hover: dark ? "#353a43" : "#f0f2f5"
-    // Timeline uses palette.base, hovered messages palette.alternateBase.
     readonly property color timeline: dark ? "#202228" : "#ffffff"
     readonly property color messageHover: dark ? "#2d3139" : "#eeeeee"
     readonly property color text: dark ? "#caccd1" : "#333333"
@@ -26,20 +25,19 @@ QtObject {
     readonly property color reactionBackground: dark ? "#363b44" : "#eef0f3"
 
     readonly property int avatarSize: 36
-    // Profile header above the chat list and the chat top bar (without their 1 px separator).
+    // Profile header and chat top bar, without their 1 px separator.
     readonly property int topBarHeight: 52
-    // Chat list footer (+ button) and the empty message input bar.
+    // Chat list footer and the empty message input bar.
     readonly property int bottomBarHeight: 40
     readonly property int paddingSmall: 4
     readonly property int paddingMedium: 8
     readonly property int paddingLarge: 16
     readonly property string emojiFont: "Noto Color Emoji"
 
-    // Base font size in points (used for message text); other sizes scale with it.
+    // Base font size in points (message text); other sizes scale with it.
     property real fontSize: 11
 
-
-    // Converts a size designed in pixels at a 14 px base to points at fontSize.
+    // A size designed in pixels at a 14 px base, in points at fontSize.
     function fs(px) {
         return fontSize * px / 14
     }

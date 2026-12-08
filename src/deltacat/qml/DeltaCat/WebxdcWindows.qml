@@ -5,23 +5,114 @@ import QtWebEngine
 import QtWebChannel
 import DeltaCat
 
-// One window per open webxdc app (Backend.webxdc.apps). Loaded by Main.qml only if
-// QtWebEngine is available. The page runs with its own origin and profile, see webxdc.py.
+// One window per open webxdc app (Backend.webxdc.apps), plus the app store. Loaded by
+// Main.qml only if QtWebEngine is available. Apps get their own origin and profile, see webxdc.py.
 Item {
     id: root
 
-    // The webxdc app store (Backend.webxdc.openStore()): a normal web page, so it uses
-    // its own profile with network access, not the apps' sandboxed one. Clicking an .xdc
-    // link adds that app to the chat (as a draft, like the Android app does).
-    Loader {
-        active: !!Backend.webxdc.store.chatId
-        sourceComponent: storeWindow
+    // A dialog-type window, so tiling window managers (i3, sway, …) float it like other
+    // app popups; the hints keep the usual title bar buttons elsewhere.
+    component XdcWindow: Window {
+        id: xdcWindow
+
+        property string key
+        property WebEngineView webView
+
+        flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
+        visible: true
+        color: Theme.window
+
+        Component.onCompleted: {
+            raise()
+            requestActivate()
+        }
+
+        function bringToFront() {
+            if (visibility === Window.Minimized)
+                showNormal()
+            raise()
+            requestActivate()
+        }
+
+        Connections {
+            target: Backend.webxdc
+            function onRaiseRequested(k) {
+                if (k === xdcWindow.key)
+                    xdcWindow.bringToFront()
+            }
+        }
+
+        Shortcut {
+            sequences: [StandardKey.Close]
+            onActivated: xdcWindow.close()
+        }
+
+        Shortcut {
+            sequences: [StandardKey.Refresh]
+            onActivated: xdcWindow.webView.reload()
+        }
     }
 
-    Component {
-        id: storeWindow
+    // Slim title bar.
+    component TitleBar: Rectangle {
+        default property alias content: row.data
 
-        Window {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 36
+        color: Theme.window
+
+        RowLayout {
+            id: row
+            anchors.fill: parent
+            anchors.leftMargin: Theme.paddingMedium
+            anchors.rightMargin: Theme.paddingSmall
+            spacing: Theme.paddingMedium
+        }
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 1
+            color: Theme.separator
+        }
+    }
+
+    component TitleText: Text {
+        Layout.fillWidth: true
+        color: Theme.text
+        font.weight: Font.DemiBold
+        elide: Text.ElideRight
+    }
+
+    component XdcView: WebEngineView {
+        id: xdcView
+
+        property string key
+
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        // Shown until the page paints; matches the color scheme the apps were given.
+        backgroundColor: Backend.webxdc.darkPages ? "#202228" : "white"
+
+        settings.javascriptCanOpenWindows: false
+        settings.javascriptCanAccessClipboard: false
+        settings.pluginsEnabled: false
+        settings.screenCaptureEnabled: false
+        settings.navigateOnDropEnabled: false
+
+        onPermissionRequested: permission => permission.deny()
+        // No browser context menu ("Open in new tab", "View source", …).
+        onContextMenuRequested: request => request.accepted = true
+        // Console output goes to the debug log instead of the terminal.
+        onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => Backend.webxdc.consoleMessage(xdcView.key, level, message, lineNumber, sourceID)
+    }
+
+    // The app store (Backend.webxdc.openStore()): a normal web page, so it uses its own
+    // profile with network access. Clicking an .xdc link adds that app to the chat as a draft.
+    Loader {
+        active: !!Backend.webxdc.store.chatId
+
+        sourceComponent: XdcWindow {
             id: store
 
             readonly property var info: Backend.webxdc.store
@@ -31,116 +122,59 @@ Item {
             }
 
             function sameSite(u) {
-                const a = String(u).match(/^[a-z]+:\/\/[^/]+/i)
-                const b = String(info.url || "").match(/^[a-z]+:\/\/[^/]+/i)
-                return !!a && !!b && a[0].toLowerCase() === b[0].toLowerCase()
+                const origin = s => (String(s).match(/^[a-z]+:\/\/[^/]+/i) || [""])[0].toLowerCase()
+                const o = origin(u)
+                return !!o && o === origin(info.url || "")
             }
 
+            key: "store"
+            webView: storeView
             width: 560
             height: 800
             minimumWidth: 320
             minimumHeight: 360
-            flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
-            visible: true
-            color: Theme.window
             title: qsTr("Add an app to %1").arg(info.chatName || "") + " – DeltaCat"
 
-            Component.onCompleted: {
-                storeView.url = info.url
-                raise()
-                requestActivate()
-            }
+            Component.onCompleted: storeView.url = info.url
             onClosing: Backend.webxdc.closeStore()
-
-            Connections {
-                target: Backend.webxdc
-                function onRaiseRequested(k) {
-                    if (k !== "store")
-                        return
-                    if (store.visibility === Window.Minimized)
-                        store.showNormal()
-                    store.raise()
-                    store.requestActivate()
-                }
-            }
-
-            Shortcut {
-                sequences: [StandardKey.Close]
-                onActivated: store.close()
-            }
-
-            Shortcut {
-                sequences: [StandardKey.Refresh]
-                onActivated: storeView.reload()
-            }
 
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 36
-                    color: Theme.window
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Theme.paddingMedium
-                        anchors.rightMargin: Theme.paddingSmall
-                        spacing: Theme.paddingMedium
-
-                        IconButton {
-                            iconName: "back"
-                            iconSize: 18
-                            enabled: storeView.canGoBack
-                            opacity: enabled ? 1 : 0.4
-                            tip: qsTr("Back")
-                            onClicked: storeView.goBack()
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: qsTr("Add an app to %1").arg(store.info.chatName || "")
-                            color: Theme.text
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        BusyIndicator {
-                            Layout.preferredWidth: 24
-                            Layout.preferredHeight: 24
-                            visible: running
-                            running: !!store.info.busy || storeView.loading
-                        }
-
-                        IconButton {
-                            iconName: "reload"
-                            iconSize: 18
-                            tip: qsTr("Reload")
-                            onClicked: storeView.reload()
-                        }
+                TitleBar {
+                    IconButton {
+                        iconName: "back"
+                        iconSize: 18
+                        enabled: storeView.canGoBack
+                        opacity: enabled ? 1 : 0.4
+                        tip: qsTr("Back")
+                        onClicked: storeView.goBack()
                     }
 
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 1
-                        color: Theme.separator
+                    TitleText {
+                        text: qsTr("Add an app to %1").arg(store.info.chatName || "")
+                    }
+
+                    BusyIndicator {
+                        Layout.preferredWidth: 24
+                        Layout.preferredHeight: 24
+                        visible: running
+                        running: !!store.info.busy || storeView.loading
+                    }
+
+                    IconButton {
+                        iconName: "reload"
+                        iconSize: 18
+                        tip: qsTr("Reload")
+                        onClicked: storeView.reload()
                     }
                 }
 
-                WebEngineView {
+                XdcView {
                     id: storeView
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    key: "store"
                     profile: Backend.webxdc.storeProfile
-                    backgroundColor: Backend.webxdc.darkPages ? "#202228" : "white"
-
-                    settings.javascriptCanOpenWindows: false
-                    settings.javascriptCanAccessClipboard: false
-                    settings.pluginsEnabled: false
-                    settings.screenCaptureEnabled: false
-                    settings.navigateOnDropEnabled: false
 
                     onNavigationRequested: request => {
                         if (store.isApp(request.url)) {
@@ -163,10 +197,6 @@ Item {
                         else if (request.userInitiated)
                             Qt.openUrlExternally(request.requestedUrl)
                     }
-
-                    onPermissionRequested: permission => permission.deny()
-                    onContextMenuRequested: request => request.accepted = true
-                    onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => Backend.webxdc.consoleMessage("store", level, message, lineNumber, sourceID)
                 }
             }
         }
@@ -175,10 +205,10 @@ Item {
     Instantiator {
         model: Backend.webxdc.apps
 
-        delegate: Window {
+        delegate: XdcWindow {
             id: appWindow
 
-            required property string key
+            required key
             required property string url
             required property string appName
             required property string chatName
@@ -186,18 +216,15 @@ Item {
             required property string sourceCodeUrl
 
             readonly property var bridge: Backend.webxdc.bridge(key)
-            readonly property string host: key
             property int importRequestId: 0
+            // Pending <input type="file"> request (instead of QtWebEngine's built-in Quick dialog).
+            property var fileRequest: null
 
+            webView: view
             width: 480
             height: 760
             minimumWidth: 280
             minimumHeight: 320
-            // A dialog-type window, so tiling window managers (i3, sway, …) float it like
-            // other app popups; the hints keep the usual title bar buttons elsewhere.
-            flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
-            visible: true
-            color: Theme.window
             title: (chatName ? qsTr("%1 – %2").arg(appName).arg(chatName) : appName) + " – DeltaCat"
 
             Component.onCompleted: {
@@ -210,8 +237,6 @@ Item {
                 view.userScripts.insert(guard)
                 channel.registerObject("dc", bridge)
                 view.url = url
-                raise()
-                requestActivate()
             }
 
             onActiveChanged: Backend.webxdc.setActive(key, active)
@@ -223,38 +248,34 @@ Item {
                 const info = Backend.webxdc.openLink(u)
                 if (!info.external || linkDialog.opened)
                     return
+                const [title, text, action] = info.mail
+                    ? [qsTr("Write an email?"), qsTr("%1 wants to open your email client to write to %2.").arg(appName).arg(info.target || qsTr("someone")), qsTr("Open email client")]
+                    : [qsTr("Open link?"), qsTr("%1 wants to open a page on %2 in your browser. The website will see your IP address.").arg(appName).arg(info.target), qsTr("Open in browser")]
                 const shown = u.length > 300 ? u.slice(0, 300) + "…" : u
-                if (info.mail)
-                    linkDialog.ask(qsTr("Write an email?"), qsTr("%1 wants to open your email client to write to %2.").arg(appWindow.appName).arg(info.target || qsTr("someone")) + "\n\n" + shown, qsTr("Open email client"), () => Backend.webxdc.openExternal(u), false)
-                else
-                    linkDialog.ask(qsTr("Open link?"), qsTr("%1 wants to open a page on %2 in your browser. The website will see your IP address.").arg(appWindow.appName).arg(info.target) + "\n\n" + shown, qsTr("Open in browser"), () => Backend.webxdc.openExternal(u), false)
+                linkDialog.ask(title, text + "\n\n" + shown, action, () => Backend.webxdc.openExternal(u), false)
             }
 
             function sameApp(u) {
                 const s = String(u)
-                return s.startsWith("webxdc://" + host + "/") || s === "webxdc://" + host
+                return s === "webxdc://" + key || s.startsWith("webxdc://" + key + "/")
             }
 
-            Shortcut {
-                sequences: [StandardKey.Close]
-                onActivated: appWindow.close()
+            // ["Files (*.png …)", "All files (*)"] for HTML accept / webxdc filter entries.
+            function fileFilters(types) {
+                const globs = importDialog.patterns(types)
+                return globs.length ? [qsTr("Files (%1)").arg(globs.join(" ")), qsTr("All files (*)")] : []
             }
 
-            Shortcut {
-                sequences: [StandardKey.Refresh]
-                onActivated: view.reload()
+            // Pass the pending file request (if any) to `f` and forget it.
+            function finishFileRequest(f) {
+                const r = fileRequest
+                fileRequest = null
+                if (r)
+                    f(r)
             }
 
             Connections {
                 target: Backend.webxdc
-                function onRaiseRequested(k) {
-                    if (k !== appWindow.key)
-                        return
-                    if (appWindow.visibility === Window.Minimized)
-                        appWindow.showNormal()
-                    appWindow.raise()
-                    appWindow.requestActivate()
-                }
                 function onNavigateRequested(k, u) {
                     if (k === appWindow.key)
                         view.url = u
@@ -270,12 +291,6 @@ Item {
                 }
             }
 
-            // ["Files (*.png …)", "All files (*)"] for HTML accept / webxdc filter entries.
-            function fileFilters(types) {
-                const globs = importDialog.patterns(types)
-                return globs.length ? [qsTr("Files (%1)").arg(globs.join(" ")), qsTr("All files (*)")] : []
-            }
-
             WebChannel {
                 id: channel
             }
@@ -287,102 +302,58 @@ Item {
                 onRejected: Backend.webxdc.filesChosen(appWindow.key, appWindow.importRequestId, [])
             }
 
-            // <input type="file"> in the app (instead of QtWebEngine's built-in Quick dialog).
-            property var fileRequest: null
-
             NFileDialog {
                 id: inputDialog
                 title: appWindow.appName
-                onAccepted: urls => {
-                    const r = appWindow.fileRequest
-                    appWindow.fileRequest = null
-                    if (r)
-                        r.dialogAccept(urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, ""))))
-                }
-                onRejected: {
-                    const r = appWindow.fileRequest
-                    appWindow.fileRequest = null
-                    if (r)
-                        r.dialogReject()
-                }
+                onAccepted: urls => appWindow.finishFileRequest(r => r.dialogAccept(urls.map(u => decodeURIComponent(String(u).replace(/^file:\/\//, "")))))
+                onRejected: appWindow.finishFileRequest(r => r.dialogReject())
             }
 
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
 
-                // Slim title bar with the app menu
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 36
-                    color: Theme.window
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: Theme.paddingMedium
-                        anchors.rightMargin: Theme.paddingSmall
-                        spacing: Theme.paddingMedium
-
-                        Image {
-                            Layout.preferredWidth: 22
-                            Layout.preferredHeight: 22
-                            visible: appWindow.icon !== ""
-                            source: appWindow.icon
-                            sourceSize: Qt.size(44, 44)
-                            fillMode: Image.PreserveAspectCrop
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: appWindow.appName
-                            color: Theme.text
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        IconButton {
-                            id: menuButton
-                            iconName: "more"
-                            iconSize: 18
-                            tip: qsTr("App menu")
-                            onClicked: appMenu.popup(menuButton, menuButton.width - appMenu.width, menuButton.height)
-                        }
+                TitleBar {
+                    Image {
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
+                        visible: appWindow.icon !== ""
+                        source: appWindow.icon
+                        sourceSize: Qt.size(44, 44)
+                        fillMode: Image.PreserveAspectCrop
                     }
 
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 1
-                        color: Theme.separator
+                    TitleText {
+                        text: appWindow.appName
+                    }
+
+                    IconButton {
+                        id: menuButton
+                        iconName: "more"
+                        iconSize: 18
+                        tip: qsTr("App menu")
+                        onClicked: appMenu.popup(menuButton, menuButton.width - appMenu.width, menuButton.height)
                     }
                 }
 
-                WebEngineView {
+                XdcView {
                     id: view
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    key: appWindow.key
                     profile: Backend.webxdc.profile
                     webChannel: channel
-                    // Shown until the page paints; matches the color scheme the apps were given.
-                    backgroundColor: Backend.webxdc.darkPages ? "#202228" : "white"
 
-                    settings.javascriptCanOpenWindows: false
-                    settings.javascriptCanAccessClipboard: false
                     settings.allowWindowActivationFromJavaScript: false
                     settings.localContentCanAccessRemoteUrls: false
                     settings.localContentCanAccessFileUrls: false
-                    settings.pluginsEnabled: false
                     settings.dnsPrefetchEnabled: false
                     settings.webRTCPublicInterfacesOnly: true
-                    settings.screenCaptureEnabled: false
-                    settings.navigateOnDropEnabled: false
                     settings.fullScreenSupportEnabled: true
                     settings.focusOnNavigationEnabled: true
 
                     // Only the app's own pages; clicked links go to appWindow.openLink().
                     onNavigationRequested: request => {
                         const u = String(request.url)
-                        if (appWindow.sameApp(u) || (!request.isMainFrame && (u.startsWith("data:") || u.startsWith("blob:") || u === "about:blank" || u === "about:srcdoc"))) {
+                        if (appWindow.sameApp(u) || (!request.isMainFrame && /^(data:|blob:|about:(blank|srcdoc)$)/.test(u))) {
                             request.accept()
                             return
                         }
@@ -396,12 +367,9 @@ Item {
                             appWindow.openLink(String(request.requestedUrl))
                     }
 
-                    onPermissionRequested: permission => permission.deny()
-
                     onFileDialogRequested: request => {
                         request.accepted = true
-                        if (appWindow.fileRequest)
-                            appWindow.fileRequest.dialogReject()
+                        appWindow.finishFileRequest(r => r.dialogReject())
                         appWindow.fileRequest = request
                         inputDialog.multiple = request.mode === FileDialogRequest.FileModeOpenMultiple
                         inputDialog.selectFolder = request.mode === FileDialogRequest.FileModeUploadFolder
@@ -415,12 +383,6 @@ Item {
                         request.accept()
                         appWindow.visibility = request.toggleOn ? Window.FullScreen : Window.Windowed
                     }
-
-                    // No browser context menu ("Open in new tab", "View source", …).
-                    onContextMenuRequested: request => request.accepted = true
-
-                    // App console output goes to the debug log instead of the terminal.
-                    onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => Backend.webxdc.consoleMessage(appWindow.key, level, message, lineNumber, sourceID)
 
                     onRenderProcessTerminated: (terminationStatus, exitCode) => {
                         if (terminationStatus !== WebEngineView.NormalTerminationStatus)

@@ -2,9 +2,8 @@ import QtQuick
 import QtWebEngine
 import DeltaCat
 
-// Separate window for a voice/video call. The WebRTC part runs in call/call.html;
-// Backend.calls relays signalling between that page and Delta Chat core.
-// Loaded by Main.qml only while a call is active (and only if QtWebEngine exists).
+// Voice/video call window, loaded by Main.qml while a call is active. The WebRTC part
+// runs in call/call.html; Backend.calls relays signalling between it and Delta Chat core.
 Window {
     id: callWindow
 
@@ -24,7 +23,7 @@ Window {
         requestActivate()
     }
 
-    // Closing the window hangs up.
+    // Hangs up.
     onClosing: calls.close()
 
     WebEngineView {
@@ -45,10 +44,8 @@ Window {
 
         // Microphone and camera for the call page only.
         onPermissionRequested: permission => {
-            const media = permission.permissionType === WebEnginePermission.PermissionType.MediaAudioCapture
-                || permission.permissionType === WebEnginePermission.PermissionType.MediaVideoCapture
-                || permission.permissionType === WebEnginePermission.PermissionType.MediaAudioVideoCapture
-            if (media && callWindow.calls.mediaAllowed)
+            const media = [WebEnginePermission.PermissionType.MediaAudioCapture, WebEnginePermission.PermissionType.MediaVideoCapture, WebEnginePermission.PermissionType.MediaAudioVideoCapture]
+            if (media.includes(permission.permissionType) && callWindow.calls.mediaAllowed)
                 permission.grant()
             else
                 permission.deny()

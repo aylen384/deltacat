@@ -31,7 +31,7 @@ Popup {
         list.positionViewAtBeginning()
     }
 
-    // Let the user choose a chat; `callback(chatId)` or `cancelled()` is called.
+    // Let the user choose a chat: calls `callback(chatId)` or `cancelled()`.
     function pick(title, callback, cancelled) {
         pickTitle = title
         pickCallback = callback
@@ -41,27 +41,25 @@ Popup {
 
     onClosed: {
         const cancelled = cancelCallback
-        pickCallback = null
-        cancelCallback = null
+        pickCallback = cancelCallback = null
         if (cancelled)
             cancelled()
     }
 
     function activate(i) {
-        if (i < 0 || i >= results.length)
-            return
         const r = results[i]
-        if (pickCallback) {
-            const callback = pickCallback
-            cancelCallback = null
-            close()
-            callback(r.chatId)
+        if (!r)
             return
+        const callback = pickCallback
+        cancelCallback = null
+        if (!callback) {
+            if (r.archived !== Backend.showArchived)
+                Backend.setShowArchived(r.archived)
+            Backend.selectChat(r.chatId)
         }
-        if (r.archived !== Backend.showArchived)
-            Backend.setShowArchived(r.archived)
-        Backend.selectChat(r.chatId)
         close()
+        if (callback)
+            callback(r.chatId)
     }
 
     onOpened: {

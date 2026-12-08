@@ -48,7 +48,6 @@
     display: flex; align-items: center; justify-content: center; cursor: pointer; box-sizing: border-box; }
   .caret:hover { background: #4a505b; }
   .caret .icon { width: 16px; height: 16px; }
-  .caret.hidden { display: none; }
   #menu { position: absolute; min-width: 240px; max-width: 360px; padding: 6px 0;
     border-radius: 8px; background: var(--panel); box-shadow: 0 4px 20px #000b; z-index: 10; }
   #menu .title { padding: 8px 14px 4px; color: var(--muted); font-size: 12px; font-weight: bold;
@@ -103,6 +102,7 @@
 const $ = (id) => document.getElementById(id);
 const toPython = (cmd, data = {}) => console.log("DCCALL " + JSON.stringify({ cmd, ...data }));
 const icon = (id, name) => $("i-" + id).style.setProperty("--icon", `url("../icons/${name}.svg")`);
+const show = (id, on) => $(id).classList.toggle("hidden", !on);
 
 icon("decline", "hangup"); icon("hangup", "hangup"); icon("accept", "call");
 icon("acceptVideo", "video"); icon("micCaret", "up"); icon("camCaret", "up");
@@ -156,10 +156,10 @@ function setState(s) {
   }
   updateRemoteView();
   const incoming = s === "incoming";
-  $("accept").classList.toggle("hidden", !incoming);
-  $("acceptVideo").classList.toggle("hidden", !incoming || !cfg.video);
-  $("decline").classList.toggle("hidden", !incoming);
-  for (const id of ["mic", "cam", "hangup", "micMenu", "camMenu"]) $(id).classList.toggle("hidden", incoming);
+  show("accept", incoming);
+  show("acceptVideo", incoming && cfg.video);
+  show("decline", incoming);
+  for (const id of ["mic", "cam", "hangup", "micMenu", "camMenu"]) show(id, !incoming);
   updateButtons();
 }
 
@@ -182,9 +182,7 @@ function onRemoteTrack(e) {
   $("remoteAudio").srcObject = new MediaStream(remoteStream.getAudioTracks());
   $("remote").srcObject = new MediaStream(remoteStream.getVideoTracks());
   $("remoteAudio").play().catch(() => {});
-  track.onunmute = updateRemoteView;
-  track.onmute = updateRemoteView;
-  track.onended = updateRemoteView;
+  track.onunmute = track.onmute = track.onended = updateRemoteView;
   updateRemoteView();
 }
 
@@ -223,9 +221,7 @@ function makePeerConnection() {
   // The other side closed its connection (hung up): its data channels close while the
   // connection is still up. Core's CallEnded can take much longer to arrive, and in the
   // meantime the connection would turn "disconnected" and look like network trouble.
-  const peerClosed = () => { if (!ended && pc.connectionState === "connected") hangup(); };
-  iceChannel.onclose = peerClosed;
-  muteChannel.onclose = peerClosed;
+  iceChannel.onclose = muteChannel.onclose = () => { if (!ended && pc.connectionState === "connected") hangup(); };
   pc.ontrack = onRemoteTrack;
   pc.onconnectionstatechange = () => {
     if (ended) return;
@@ -262,6 +258,18 @@ function gatheredEnoughIce() {
 
 // ---------------------------------------------------------------- local media
 
+const audioTrack = () => localStream.getAudioTracks()[0];
+const videoTrack = () => localStream.getVideoTracks()[0];
+const transceiver = (kind) => (kind === "audio" ? audioTransceiver : videoTransceiver);
+
+// Replace our `kind` track (stopping the old one) with `track`, also in the call.
+async function setTrack(kind, track) {
+  const old = kind === "audio" ? audioTrack() : videoTrack();
+  if (old) { old.stop(); localStream.removeTrack(old); }
+  if (track) localStream.addTrack(track);
+  await transceiver(kind)?.sender.replaceTrack(track);
+}
+
 function audioConstraint() {
   return prefs.audioInput ? { deviceId: { exact: prefs.audioInput } } : true;
 }
@@ -287,11 +295,9 @@ async function getTrack(kind) {
 }
 
 async function setupLocalMedia(withVideo) {
-  const audio = await getTrack("audio");
-  if (audio) localStream.addTrack(audio);
-  if (withVideo) {
-    const video = await getTrack("video");
-    if (video) localStream.addTrack(video);
+  for (const kind of withVideo ? ["audio", "video"] : ["audio"]) {
+    const track = await getTrack(kind);
+    if (track) localStream.addTrack(track);
   }
 }
 
@@ -299,8 +305,7 @@ async function setupLocalMedia(withVideo) {
 // without a track, so the camera can be switched on later without renegotiation and
 // the other side shows it (like calls-webapp's canSendVideoWithoutCamera).
 async function attachLocalMedia() {
-  const a = localStream.getAudioTracks()[0], v = localStream.getVideoTracks()[0];
-  for (const [t, track] of [[audioTransceiver, a], [videoTransceiver, v]]) {
+  for (const [t, track] of [[audioTransceiver, audioTrack()], [videoTransceiver, videoTrack()]]) {
     if (!t) continue;
     t.direction = "sendrecv";
     if (track) await t.sender.replaceTrack(track);
@@ -309,16 +314,15 @@ async function attachLocalMedia() {
   showLocal();
 }
 
+function micOn() { const a = audioTrack(); return !!a && a.enabled; }
+function camOn() { const v = videoTrack(); return !!v && v.enabled && v.readyState === "live"; }
+
 function showLocal() {
-  const v = localStream.getVideoTracks()[0];
-  const on = !!v && v.enabled && v.readyState === "live";
-  $("local").srcObject = on ? new MediaStream([v]) : null;
+  const on = camOn();
+  $("local").srcObject = on ? new MediaStream([videoTrack()]) : null;
   $("local").style.display = on ? "block" : "none";
   updateButtons();
 }
-
-function micOn() { const a = localStream.getAudioTracks()[0]; return !!a && a.enabled; }
-function camOn() { const v = localStream.getVideoTracks()[0]; return !!v && v.enabled && v.readyState === "live"; }
 
 function updateButtons() {
   const m = micOn(), c = camOn();
@@ -336,32 +340,22 @@ function reportMuted() {
 }
 
 async function toggleMic() {
-  let a = localStream.getAudioTracks()[0];
-  if (!a) {
-    a = await getTrack("audio");
-    if (!a) return;
-    localStream.addTrack(a);
-    if (audioTransceiver) await audioTransceiver.sender.replaceTrack(a);
-  } else {
-    a.enabled = !a.enabled;
+  const a = audioTrack();
+  if (a) a.enabled = !a.enabled;
+  else {
+    const na = await getTrack("audio");
+    if (!na) return;
+    await setTrack("audio", na);
   }
   updateButtons(); reportMuted();
 }
 
 async function toggleCam() {
-  const v = localStream.getVideoTracks()[0];
-  if (camOn()) {
-    // Really release the camera (light off), not just send black frames.
-    v.stop();
-    localStream.removeTrack(v);
-    if (videoTransceiver) await videoTransceiver.sender.replaceTrack(null);
-  } else {
-    if (v) localStream.removeTrack(v);
-    const nv = await getTrack("video");
-    if (!nv) { setStatus("Camera not available"); return; }
-    localStream.addTrack(nv);
-    if (videoTransceiver) await videoTransceiver.sender.replaceTrack(nv);
-  }
+  // Turning it off really releases the camera (light off), not just sends black frames.
+  const on = camOn();
+  const v = on ? null : await getTrack("video");
+  if (!on && !v) { setStatus("Camera not available"); return; }
+  await setTrack("video", v);
   showLocal(); reportMuted();
 }
 
@@ -381,26 +375,21 @@ async function listDevices(kind) {
 
 async function useAudioInput(id) {
   prefs.audioInput = id; savePrefs();
-  const old = localStream.getAudioTracks()[0];
+  const old = audioTrack();
   const enabled = !old || old.enabled;
   const a = await getTrack("audio");
   if (!a) return;
   a.enabled = enabled;
-  if (old) { old.stop(); localStream.removeTrack(old); }
-  localStream.addTrack(a);
-  if (audioTransceiver) await audioTransceiver.sender.replaceTrack(a);
+  await setTrack("audio", a);
   updateButtons();
 }
 
 async function useVideoInput(id) {
   prefs.videoInput = id; savePrefs();
   if (!camOn()) return;  // used next time the camera is turned on
-  const old = localStream.getVideoTracks()[0];
   const v = await getTrack("video");
   if (!v) return;
-  old.stop(); localStream.removeTrack(old);
-  localStream.addTrack(v);
-  if (videoTransceiver) await videoTransceiver.sender.replaceTrack(v);
+  await setTrack("video", v);
   showLocal();
 }
 
@@ -435,21 +424,22 @@ function openMenu(anchor, sections) {
   menu.style.top = Math.max(8, r.top - h - 10) + "px";
 }
 
-$("micMenu").onclick = async (e) => {
-  e.stopPropagation();
-  if (!$("menu").classList.contains("hidden")) return closeMenu();
-  const sections = [{ title: "Microphone", items: await listDevices("audioinput"), selected: prefs.audioInput, onPick: useAudioInput }];
-  if ("setSinkId" in HTMLMediaElement.prototype) {
-    sections.push({ title: "Speaker", items: await listDevices("audiooutput"), selected: prefs.audioOutput, onPick: useAudioOutput });
-  }
-  openMenu($("mic"), sections);
-};
+const section = async (title, kind, pref, onPick) => ({ title, items: await listDevices(kind), selected: prefs[pref], onPick });
 
-$("camMenu").onclick = async (e) => {
-  e.stopPropagation();
-  if (!$("menu").classList.contains("hidden")) return closeMenu();
-  openMenu($("cam"), [{ title: "Camera", items: await listDevices("videoinput"), selected: prefs.videoInput, onPick: useVideoInput }]);
-};
+// The caret next to button `id` toggles a menu of sections().
+function menuButton(id, sections) {
+  $(id + "Menu").onclick = async (e) => {
+    e.stopPropagation();
+    if (!$("menu").classList.contains("hidden")) return closeMenu();
+    openMenu($(id), await sections());
+  };
+}
+
+menuButton("mic", async () => [
+  await section("Microphone", "audioinput", "audioInput", useAudioInput),
+  ...("setSinkId" in HTMLMediaElement.prototype ? [await section("Speaker", "audiooutput", "audioOutput", useAudioOutput)] : []),
+]);
+menuButton("cam", async () => [await section("Camera", "videoinput", "videoInput", useVideoInput)]);
 
 document.addEventListener("click", closeMenu);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
@@ -508,20 +498,17 @@ function stopEverything() {
   updateRemoteView();
 }
 
-function hangup() {
-  if (ended) return;
-  stopEverything();
-  setStatus("Call ended");
-  toPython("end");
-}
-
-// Network trouble: end the call in core (so the other side knows) and show why.
-function connectionLost(text) {
+// End the call in core (so the other side knows) and show `text`.
+function endCall(text, data) {
   if (ended) return;
   stopEverything();
   setStatus(text);
-  toPython("end", { reason: text });
+  toPython("end", data);
 }
+
+function hangup() { endCall("Call ended"); }
+// Network trouble: also tell core why.
+function connectionLost(text) { endCall(text, { reason: text }); }
 
 // Setting up WebRTC failed (no offer/answer could be made): end instead of hanging.
 function setupFailed(err) {

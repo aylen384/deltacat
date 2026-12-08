@@ -35,10 +35,7 @@ def decode_qimage(image):
         results = zxingcpp.read_barcodes(pixels, formats=zxingcpp.BarcodeFormat.QRCode)
     except TypeError:  # older zxing-cpp without the formats keyword
         results = zxingcpp.read_barcodes(pixels)
-    for r in results:
-        if r.text:
-            return r.text
-    return ""
+    return next((r.text for r in results if r.text), "")
 
 
 class QrScanner(QObject):
@@ -59,11 +56,8 @@ class QrScanner(QObject):
         self._decoded.connect(self._on_decoded)
 
     available = Property(bool, lambda s: zxingcpp is not None, constant=True)
-    # Lets tests and people without a camera keep it off: DELTACAT_NO_CAMERA=1
+    # DELTACAT_NO_CAMERA=1 keeps the camera off (tests, people without one).
     cameraAllowed = Property(bool, lambda s: not os.environ.get("DELTACAT_NO_CAMERA"), constant=True)
-
-    def _get_sink(self):
-        return self._sink
 
     def _set_sink(self, sink):
         if sink is self._sink:
@@ -78,9 +72,8 @@ class QrScanner(QObject):
             sink.videoFrameChanged.connect(self._on_frame)
         self.videoSinkChanged.emit()
 
-    # Declared as QObject: PySide can't use QVideoSink* as a property type. QML passes
-    # VideoOutput.videoSink, which is a QVideoSink.
-    videoSink = Property(QObject, _get_sink, _set_sink, notify=videoSinkChanged)
+    # QObject: PySide can't use QVideoSink* as a property type (QML passes VideoOutput.videoSink).
+    videoSink = Property(QObject, lambda s: s._sink, _set_sink, notify=videoSinkChanged)
 
     def _set_active(self, value):
         if value != self._active:
@@ -99,7 +92,7 @@ class QrScanner(QObject):
         image = frame.toImage()
         if image.isNull():
             return
-        # Downscale large frames; QR codes stay readable and decoding gets much faster.
+        # Downscaled, QR codes stay readable and decode much faster.
         if image.width() > 960:
             image = image.scaledToWidth(960)
         self._busy = True
@@ -122,5 +115,4 @@ class QrScanner(QObject):
     @Slot(str, result=str)
     def decodeFile(self, url):
         """Decode a QR code from an image file (file URL or path); "" if none found."""
-        path = local_path(url)
-        return decode_qimage(QImage(path))
+        return decode_qimage(QImage(local_path(url)))

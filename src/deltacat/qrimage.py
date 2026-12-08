@@ -22,17 +22,29 @@ def qr_image_url(svg):
     return "image://qr/" + base64.urlsafe_b64encode(svg.encode()).decode().rstrip("=")
 
 
-class QrProvider(QQuickImageProvider):
-    """image://qr/<urlsafe base64 SVG> - the code with its modules on whole pixels.
-
-    Rasterizing the SVG directly puts module edges between pixels, so the code looks blurry
-    or uneven. Here the modules are drawn as equal pixel-aligned squares and the rest of the
-    SVG (the logo) is rendered on top. The image size is a multiple of the module count near
-    the requested size, so show it at its implicit size instead of scaling it.
-    """
+class ImageProvider(QQuickImageProvider):
+    """Base for image://<name>/<id> providers."""
 
     def __init__(self):
         super().__init__(QQuickImageProvider.ImageType.Image)
+
+    @staticmethod
+    def set_size(size, w, h):
+        if size is not None:
+            try:
+                size.setWidth(w)
+                size.setHeight(h)
+            except AttributeError:
+                pass
+
+
+class QrProvider(ImageProvider):
+    """image://qr/<urlsafe base64 SVG> - the code with its modules on whole pixels.
+
+    Rasterizing the SVG directly puts module edges between pixels (blurry). Here the modules
+    are drawn as pixel-aligned squares, the rest of the SVG (the logo) on top. The size is a
+    multiple of the module count near the requested size: show it at its implicit size.
+    """
 
     def requestImage(self, id_, size, requested):
         s = requested.width() if requested.width() > 0 else 512
@@ -48,20 +60,13 @@ class QrProvider(QQuickImageProvider):
             n = max(max(x, y) for x, y in modules) + 1
             box = re.search(r'viewBox="[\d.]+ [\d.]+ ([\d.]+)', svg)
             view = float(box.group(1)) if box else 512.0
-            # Whole-pixel modules closest to the requested size, with a 2-module margin (the
-            # dialogs' white frame adds to the quiet zone). The image is resized to fit, so
-            # it can come out somewhat smaller or larger than requested.
+            # Whole-pixel modules closest to the requested size, plus a 2-module margin.
             k = max(1, round(s / (n + 4)))
             s = (n + 4) * k
-            # The rest (the logo) keeps its size relative to the code.
+            # The logo keeps its size relative to the code.
             side = view * k / float(m.group(2))
             target = QRectF((s - side) / 2, (s - side) / 2, side, side)
-        if size is not None:
-            try:
-                size.setWidth(s)
-                size.setHeight(s)
-            except AttributeError:
-                pass
+        self.set_size(size, s, s)
         img = QImage(s, s, QImage.Format.Format_RGB32)
         img.fill(Qt.GlobalColor.white)
         painter = QPainter(img)

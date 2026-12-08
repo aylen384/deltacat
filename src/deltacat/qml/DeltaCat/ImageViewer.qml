@@ -1,43 +1,45 @@
 import QtQuick
 import QtQuick.Controls
 
-// Full-window image viewer: wheel zooms around the cursor, drag (anywhere) pans,
-// double-click toggles between fit and 100 %, Esc or a click on the background closes.
-// Left/Right (or the arrows at the sides) step through the other images of the chat.
-// Videos play here too (VideoView.qml): Space plays/pauses, M mutes.
+// Full-window image viewer: wheel zooms around the cursor, drag pans, double-click toggles
+// fit / 100 %, Esc or a click on the background closes, Left/Right step through the chat's
+// images. Videos play here too (VideoView.qml): Space plays/pauses, M mutes.
 Popup {
     id: viewer
 
     property string url
-    // Images that can be stepped through (Backend.chatImages() items, oldest first) and
-    // the shown one.
+    // Images to step through (Backend.chatImages() items, oldest first) and the shown one.
     property var images: []
     property int index: 0
     // "All chats": also say in which chat an image was posted.
     property bool showChat: false
     readonly property var current: images[index] || ({})
     readonly property bool isVideo: current.viewType === "Video"
-
-    // Images that aren't a message's (avatars) have no msgId but their file's path.
-    signal saveRequested(int msgId, string fileName, string path)
+    // Images that aren't a message's (avatars) have no msgId but a path.
     readonly property bool canSave: !!current.msgId || !!current.path
-
-    function save() {
-        saveRequested(current.msgId || 0, current.fileName || "", current.path || "")
-    }
     property real zoom: 1
     readonly property real minZoom: 0.1
     readonly property real maxZoom: 20
+    readonly property bool pannable: img.width > stage.width + 0.5 || img.height > stage.height + 0.5
+
+    signal saveRequested(int msgId, string fileName, string path)
 
     parent: Overlay.overlay
-    x: 0
-    y: 0
     width: parent ? parent.width : 0
     height: parent ? parent.height : 0
     modal: true
     focus: true
     padding: 0
     closePolicy: Popup.CloseOnEscape
+
+    component WhiteButton: IconButton {
+        iconSize: 24
+        iconColor: "white"
+    }
+
+    function save() {
+        saveRequested(current.msgId || 0, current.fileName || "", current.path || "")
+    }
 
     // `msgId` picks the image in `list` (identical images share one file).
     function show(u, list, withChat, msgId) {
@@ -63,8 +65,7 @@ Popup {
         moveTo(0, 0)
     }
 
-    // Place the image at (x, y), kept in view: an image larger than the window can't be
-    // moved past its edges, a smaller one stays centered (on that axis).
+    // Keeps the image in view: a larger one can't move past its edges, a smaller one stays centered.
     function clampPos(pos, size, space) {
         return size <= space ? (space - size) / 2 : Math.min(0, Math.max(space - size, pos))
     }
@@ -84,7 +85,9 @@ Popup {
         moveTo(x, y)
     }
 
-    readonly property bool pannable: img.width > stage.width + 0.5 || img.height > stage.height + 0.5
+    function zoomBy(factor) {
+        zoomAt(factor, stage.width / 2, stage.height / 2)
+    }
 
     onOpened: {
         resetView()
@@ -114,9 +117,9 @@ Popup {
             else if (viewer.isVideo && videoLoader.item && event.key === Qt.Key_M)
                 videoLoader.item.toggleMute()
             else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)
-                viewer.zoomAt(1.25, width / 2, height / 2)
+                viewer.zoomBy(1.25)
             else if (event.key === Qt.Key_Minus)
-                viewer.zoomAt(0.8, width / 2, height / 2)
+                viewer.zoomBy(0.8)
             else if (event.key === Qt.Key_0)
                 viewer.resetView()
             else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp)
@@ -152,9 +155,8 @@ Popup {
             onStatusChanged: if (status === Image.Ready) viewer.resetView()
         }
 
-        // All mouse input (below the buttons): drag anywhere to pan, click next to the image
-        // to close, double-click it to toggle fit / 100 %, wheel to zoom. One MouseArea,
-        // so no competing tap/drag handlers can take the drag over halfway.
+        // All mouse input below the buttons, in one MouseArea so no competing handlers
+        // take a drag over halfway.
         MouseArea {
             id: mouse
 
@@ -209,7 +211,7 @@ Popup {
             }
         }
 
-        // Videos: the player, with its own controls (on top of the mouse handling above).
+        // Videos: the player with its own controls, above the mouse handling.
         Loader {
             id: videoLoader
             anchors.fill: parent
@@ -236,8 +238,8 @@ Popup {
             }
         }
 
+        // Position and zoom (videos have their controls there).
         Rectangle {
-            // Videos have their controls there.
             visible: !viewer.isVideo
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
@@ -341,54 +343,42 @@ Popup {
             anchors.margins: 8
             spacing: 4
 
-            IconButton {
+            WhiteButton {
                 visible: !viewer.isVideo
                 iconName: "add"
-                iconSize: 24
-                iconColor: "white"
                 tip: qsTr("Zoom in (+)")
-                onClicked: viewer.zoomAt(1.25, stage.width / 2, stage.height / 2)
+                onClicked: viewer.zoomBy(1.25)
             }
 
-            IconButton {
+            WhiteButton {
                 visible: !viewer.isVideo
                 iconName: "remove"
-                iconSize: 24
-                iconColor: "white"
                 tip: qsTr("Zoom out (-)")
-                onClicked: viewer.zoomAt(0.8, stage.width / 2, stage.height / 2)
+                onClicked: viewer.zoomBy(0.8)
             }
 
-            IconButton {
+            WhiteButton {
                 visible: !viewer.isVideo
                 iconName: "fit"
-                iconSize: 24
-                iconColor: "white"
                 tip: qsTr("Fit to window (0)")
                 onClicked: viewer.resetView()
             }
 
-            IconButton {
+            WhiteButton {
                 visible: viewer.canSave
                 iconName: "download"
-                iconSize: 24
-                iconColor: "white"
                 tip: qsTr("Save as… (Ctrl+S)")
                 onClicked: viewer.save()
             }
 
-            IconButton {
+            WhiteButton {
                 iconName: "openExternal"
-                iconSize: 24
-                iconColor: "white"
                 tip: viewer.isVideo ? qsTr("Open in external player") : qsTr("Open in external viewer")
                 onClicked: Qt.openUrlExternally(viewer.url)
             }
 
-            IconButton {
+            WhiteButton {
                 iconName: "close"
-                iconSize: 24
-                iconColor: "white"
                 tip: qsTr("Close (Esc)")
                 onClicked: viewer.close()
             }

@@ -11,13 +11,13 @@ import logging
 import mimetypes
 import os
 
-from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSettings, QTimer, QUrl, Signal, Slot
 
-from . import sounds
-from .util import error_text
+from . import notifications, sounds
+from .util import error_text, run_async
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CALL_PAGE = os.path.join(HERE, "call", "call.html")
+CALL_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "call", "call.html")
+PREF_KEYS = ("audioInput", "videoInput", "audioOutput")
 
 try:
     from PySide6 import QtWebEngineQuick  # noqa: F401
@@ -63,7 +63,7 @@ class Calls(QObject):
     pageUrl = Property(str, lambda s: QUrl.fromLocalFile(CALL_PAGE).toString(), constant=True)
     active = Property(bool, lambda s: bool(s._call), notify=changed)
     call = Property("QVariantMap", lambda s: s._call, notify=changed)
-    # Lets tests and people who never want to share their mic/camera keep them off.
+    # DELTACAT_NO_MEDIA=1 keeps mic and camera off (tests, privacy).
     mediaAllowed = Property(bool, lambda s: not os.environ.get("DELTACAT_NO_MEDIA"), constant=True)
 
     def _set(self, **kw):
@@ -94,40 +94,30 @@ class Calls(QObject):
 
     # ------------------------------------------------------------------ starting
 
-    @Slot(bool)
-    def startCall(self, video):
-        """Call the contact of the current 1:1 chat."""
-        if self._call or not WEBENGINE:
-            return
-        acc, chat = self._backend._acc, self._backend._chat
-        name, avatar = self._peer(acc, chat)
-        self._set(
-            acc=acc,
-            chatId=chat,
-            msgId=0,
-            mode="outgoing",
-            video=video,
-            name=name,
-            avatar=avatar,
-            iceServers=self._ice_servers(acc),
-            state="calling",
-        )
-
-    def _ring(self, acc, chat_id, msg_id, video, offer):
+    def _start(self, acc, chat_id, msg_id, mode, video, **kw):
         name, avatar = self._peer(acc, chat_id)
         self._set(
             acc=acc,
             chatId=chat_id,
             msgId=msg_id,
-            mode="incoming",
+            mode=mode,
             video=video,
-            offer=offer,
             name=name,
             avatar=avatar,
             iceServers=self._ice_servers(acc),
-            state="incoming",
+            state="calling" if mode == "outgoing" else "incoming",
+            **kw,
         )
         return name
+
+    @Slot(bool)
+    def startCall(self, video):
+        """Call the contact of the current 1:1 chat."""
+        if not self._call and WEBENGINE:
+            self._start(self._backend._acc, self._backend._chat, 0, "outgoing", video)
+
+    def _ring(self, acc, chat_id, msg_id, video, offer):
+        return self._start(acc, chat_id, msg_id, "incoming", video, offer=offer)
 
     @Slot(int)
     def answerMessage(self, msg_id):
@@ -140,9 +130,8 @@ class Calls(QObject):
         except Exception as e:
             self._backend.notice.emit(error_text(e))
             return
-        if (info.get("state") or {}).get("kind") != "Alerting":
-            return
-        self._ring(acc, chat, msg_id, bool(info.get("hasVideo")), info.get("sdpOffer") or "")
+        if (info.get("state") or {}).get("kind") == "Alerting":
+            self._ring(acc, chat, msg_id, bool(info.get("hasVideo")), info.get("sdpOffer") or "")
 
     def on_event(self, acc, kind, ev):
         """Core events (any profile), forwarded by Backend."""
@@ -160,8 +149,7 @@ class Calls(QObject):
         if not self._call or acc != self._call.get("acc") or msg_id != self._call.get("msgId"):
             return
         if kind == "OutgoingCallAccepted":
-            answer = _ev(ev, "accept_call_info") or ""
-            self.runScript.emit(f"dc.onAnswer({json.dumps(answer)})")
+            self.runScript.emit(f"dc.onAnswer({json.dumps(_ev(ev, 'accept_call_info') or '')})")
         elif kind == "IncomingCallAccepted" and not _ev(ev, "from_this_device"):
             self._finish("Answered on another device")
         elif kind == "CallEnded":
@@ -169,35 +157,16 @@ class Calls(QObject):
 
     # ------------------------------------------------------------------ page
 
-    def _prefs(self):
-        from PySide6.QtCore import QSettings
-
-        q = QSettings()
-        return {k: q.value(f"calls/{k}", "", type=str) for k in ("audioInput", "videoInput", "audioOutput")}
-
-    def _save_prefs(self, prefs):
-        from PySide6.QtCore import QSettings
-
-        q = QSettings()
-        for k in ("audioInput", "videoInput", "audioOutput"):
-            if k in prefs:
-                q.setValue(f"calls/{k}", prefs[k] or "")
-
     @Slot()
     def pageLoaded(self):
         """The call page is ready: give it the call details."""
         c = self._call
         if not c:
             return
-        config = {
-            "mode": c["mode"],
-            "video": c["video"],
-            "offer": c.get("offer", ""),
-            "name": c["name"],
-            "avatar": c["avatar"],
-            "iceServers": c["iceServers"],
-            "prefs": self._prefs(),
-        }
+        q = QSettings()
+        config = {k: c[k] for k in ("mode", "video", "name", "avatar", "iceServers")}
+        config["offer"] = c.get("offer", "")
+        config["prefs"] = {k: q.value(f"calls/{k}", "", type=str) for k in PREF_KEYS}
         self.runScript.emit(f"dc.init({json.dumps(config)})")
 
     @Slot(str)
@@ -214,6 +183,7 @@ class Calls(QObject):
         if not c:
             return
         acc = c["acc"]
+        failed = lambda e: self._failed(acc, c["chatId"], e)  # noqa: E731
         if cmd == "start":
             sdp = msg.get("sdp", "")
 
@@ -223,21 +193,17 @@ class Calls(QObject):
                     if self._call.get("hangUpPending"):
                         self._end_in_core()
 
-            self._async(
-                lambda: self._rpc.place_outgoing_call(acc, c["chatId"], sdp, c["video"]),
-                placed,
-                lambda e: self._failed(acc, c["chatId"], e),
-            )
+            self._async(lambda: self._rpc.place_outgoing_call(acc, c["chatId"], sdp, c["video"]), placed, failed)
         elif cmd == "accept":
             self._stop_alerting()
             sdp = msg.get("sdp", "")
-            self._async(
-                lambda: self._rpc.accept_incoming_call(acc, c["msgId"], sdp),
-                None,
-                lambda e: self._failed(acc, c["chatId"], e),
-            )
+            self._async(lambda: self._rpc.accept_incoming_call(acc, c["msgId"], sdp), None, failed)
         elif cmd == "prefs":
-            self._save_prefs(msg.get("prefs") or {})
+            prefs = msg.get("prefs") or {}
+            q = QSettings()
+            for k in PREF_KEYS:
+                if k in prefs:
+                    q.setValue(f"calls/{k}", prefs[k] or "")
         elif cmd == "state":
             state = msg.get("state", "")
             self._set(state=state)
@@ -253,15 +219,13 @@ class Calls(QObject):
                 self._set(hangUpPending=True)
             self._end_in_core()
             self._set(ended=True)
+            # A reason: ended by the page (network trouble or no answer).
             reason = msg.get("reason")
             if reason:
-                # Ended by the page because of network trouble (or no answer).
                 self._backend.notice.emit(reason)
             QTimer.singleShot(2500 if reason else 1200, self.close)
 
     def _stop_alerting(self):
-        from . import notifications
-
         sounds.stop_ring()
         if self._call.get("notification"):
             notifications.close(self._call["notification"])
@@ -299,15 +263,8 @@ class Calls(QObject):
         self.changed.emit()
 
     def _async(self, fn, on_done=None, on_error=None):
-        import threading
+        def failed(e):
+            logging.warning("call: %s", error_text(e))
+            (on_error or (lambda err: self._backend.notice.emit(error_text(err))))(e)
 
-        def run():
-            try:
-                res = fn()
-            except Exception as e:
-                logging.warning("call: %s", error_text(e))
-                self.asyncDone.emit(on_error or (lambda err: self._backend.notice.emit(error_text(err))), e)
-            else:
-                self.asyncDone.emit(on_done, res)
-
-        threading.Thread(target=run, daemon=True).start()
+        run_async(self.asyncDone, fn, on_done, failed)

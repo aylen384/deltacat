@@ -1,10 +1,9 @@
 """Webxdc apps (https://webxdc.org/docs/spec/).
 
-Every open app instance gets its own origin, webxdc://acc<A>-msg<M>/, so its storage is
-separate from other apps and instances. Files are served straight from the .xdc (a zip)
-by a scheme handler; requests to anything but the app's own origin, data: and blob: are
-blocked, so apps can't reach the network. window.webxdc (xdc/webxdc.js) talks to
-Python through QWebChannel: one WebxdcBridge per open instance.
+Each open app instance has its own origin (and storage), webxdc://acc<A>-msg<M>/. Files
+are served straight from the .xdc (a zip); requests to anything but the app's own origin,
+data: and blob: are blocked, so apps can't reach the network. window.webxdc
+(xdc/webxdc.js) talks to Python through QWebChannel: one WebxdcBridge per instance.
 """
 
 import base64
@@ -24,18 +23,18 @@ from PySide6.QtQml import QQmlComponent
 
 from . import notifications
 from .models import SyncListModel
-from .util import error_text, local_path
+from .util import CACHE_ROOT, error_text, local_path, write_file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEME = b"webxdc"
-CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "deltacat")
-ICON_DIR = os.path.join(CACHE_DIR, "webxdc-icons")
+ICON_DIR = os.path.join(CACHE_ROOT, "webxdc-icons")
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+WEB_PREFIXES = ("http://", "https://", "mailto:")
 # Whether apps were told to use a dark color scheme (see set_color_scheme()).
 DARK_PAGES = False
 
-# Apps may only use their own files (plus inline data); no network. (Chromium has no CSP
-# directive for WebRTC; xdc/guard.js removes it.)
+# Only the app's own files and inline data; no network. (WebRTC has no CSP directive:
+# xdc/guard.js removes it.)
 CSP = (
     "default-src 'self'; "
     "style-src 'self' 'unsafe-inline' blob:; "
@@ -77,8 +76,7 @@ def register_scheme():
 
 def set_color_scheme():
     """Let apps follow DeltaCat's theme (`prefers-color-scheme`). Chromium only reads this
-    at startup, so must run before QtWebEngine is initialized; after switching the theme,
-    apps follow once DeltaCat is restarted."""
+    at startup: must run before QtWebEngine is initialized (theme changes need a restart)."""
     from PySide6.QtCore import QSettings
 
     global DARK_PAGES
@@ -92,6 +90,10 @@ def set_color_scheme():
 def core_b64decode(data):
     """Base64 from core (blobs, HTTP responses) comes without "=" padding."""
     return base64.b64decode(data + "=" * (-len(data) % 4))
+
+
+def _key(acc, msg_id):
+    return f"acc{acc}-msg{msg_id}"
 
 
 def _read(name):
@@ -115,9 +117,7 @@ def icon_file(rpc, acc, msg_id, xdc, icon):
             data = core_b64decode(rpc.get_webxdc_blob(acc, msg_id, icon))
         except Exception:
             return ""
-    os.makedirs(ICON_DIR, exist_ok=True)
-    with open(target, "wb") as f:
-        f.write(data)
+    write_file(target, data)
     return target
 
 
@@ -141,7 +141,7 @@ class Instance:
         self.acc = acc
         self.msg_id = msg_id
         self.chat_id = chat_id
-        self.key = f"acc{acc}-msg{msg_id}"
+        self.key = _key(acc, msg_id)
         self.path = path
         self.info = info
         self.self_name = self_name
@@ -264,6 +264,14 @@ class Webxdc(QObject):
     def _rpc(self):
         return self._backend._rpc
 
+    def _select(self, acc):
+        if acc != self._backend._acc:
+            self._backend.selectAccount(acc)
+
+    def _set_store(self, **kw):
+        self._store = {**self._store, **kw}
+        self.storeChanged.emit()
+
     def _background(self, fn):
         self._backend._async(fn, None, lambda e: logging.warning("webxdc: %s", error_text(e)))
 
@@ -278,9 +286,6 @@ class Webxdc(QObject):
         # A normal profile with network access (the apps' profile blocks everything).
         if self._store_profile is None:
             self._store_profile = self._create_profile("webxdc-store")
-            self._store_profile.setSpellCheckEnabled(False)
-            self._store_profile.setPushServiceEnabled(False)
-            self._store_profile.downloadRequested.connect(lambda download: download.cancel())
         return self._store_profile
 
     storeProfile = Property(QObject, _get_store_profile, constant=True)
@@ -297,13 +302,10 @@ class Webxdc(QObject):
             name = self._rpc.get_basic_chat_info(acc, chat_id).get("name", "")
         except Exception:
             name = ""
-        url = self._backend._settings.webxdcStoreUrl
-        if self._store:
-            # Already open: just point it at the new chat.
-            self._store = {**self._store, "acc": acc, "chatId": chat_id, "chatName": name}
-        else:
-            self._store = {"acc": acc, "chatId": chat_id, "chatName": name, "url": url, "busy": False}
-        self.storeChanged.emit()
+        if not self._store:
+            self._store = {"url": self._backend._settings.webxdcStoreUrl, "busy": False}
+        # If already open, just point it at the new chat.
+        self._set_store(acc=acc, chatId=chat_id, chatName=name)
         self.raiseRequested.emit("store")
 
     @Slot()
@@ -314,8 +316,8 @@ class Webxdc(QObject):
 
     @Slot(str)
     def addFromStore(self, url):
-        """An .xdc link in the store was clicked: download it (through core, which also uses
-        the profile's proxy) and attach it to the chat's draft."""
+        """An .xdc link in the store was clicked: download it (through core, using the
+        profile's proxy) and attach it to the chat's draft."""
         store = self._store
         if not store or store.get("busy"):
             return
@@ -323,40 +325,29 @@ class Webxdc(QObject):
         name = os.path.basename(QUrl(url).path()) or "app.xdc"
         if not name.lower().endswith(".xdc"):
             name += ".xdc"
-        self._store = {**store, "busy": True}
-        self.storeChanged.emit()
+        self._set_store(busy=True)
 
         def download():
             return core_b64decode(self._rpc.get_http_response(acc, url)["blob"])
 
         def done(data):
-            tmp = tempfile.mkdtemp(prefix="deltacat-xdc-")
             try:
-                path = os.path.join(tmp, name)
-                with open(path, "wb") as f:
-                    f.write(data)
-                zipfile.ZipFile(path).close()
-                text, quote = self._draft_text(acc, chat_id)
-                self._rpc.misc_set_draft(acc, chat_id, text, path, name, quote, "Webxdc")
+                self._set_draft(acc, chat_id, None, name, data, "Webxdc", lambda path: zipfile.ZipFile(path).close())
             except (OSError, zipfile.BadZipFile):
                 failed(ValueError(f"{name} is not a webxdc app"))
                 return
             except Exception as e:
                 failed(e)
                 return
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
             self.closeStore()
-            if acc != self._backend._acc:
-                self._backend.selectAccount(acc)
+            self._select(acc)
             self._backend.openChat(chat_id)
             self._backend.reloadDraft()
             self._backend.notice.emit(f"{name} added – press Send to share it")
 
         def failed(e):
             if self._store:
-                self._store = {**self._store, "busy": False}
-                self.storeChanged.emit()
+                self._set_store(busy=False)
             self._backend.notice.emit(f"Could not add the app: {error_text(e)}")
 
         self._backend._async(download, done, failed)
@@ -372,18 +363,23 @@ class Webxdc(QObject):
         inst = self._instances.get(key)
         if not inst:
             return
-        if inst.acc != self._backend._acc:
-            self._backend.selectAccount(inst.acc)
+        self._select(inst.acc)
         self._backend.requestForward(inst.msg_id)
 
     def set_engine(self, engine):
-        """The QML engine; needed to create the apps' profile the Qt >= 6.9 way. Only a
-        weak reference: main.py destroys the engine (the QML scene) before the backend."""
+        """The QML engine, for creating profiles the Qt >= 6.9 way. Weakly referenced: main.py
+        destroys it before the backend."""
         self._engine = weakref.ref(engine) if engine is not None else None
 
     def _create_profile(self, storage_name):
-        """From Qt 6.9 on, profiles are made with WebEngineProfilePrototype (constructing
-        one directly is deprecated and warns); older versions only have the constructor."""
+        profile = self._new_profile(storage_name)
+        profile.setSpellCheckEnabled(False)
+        profile.setPushServiceEnabled(False)
+        profile.downloadRequested.connect(lambda download: download.cancel())
+        return profile
+
+    def _new_profile(self, storage_name):
+        """Qt >= 6.9 deprecates constructing profiles: use WebEngineProfilePrototype there."""
         engine = self._engine() if self._engine is not None else None
         if engine is not None and tuple(int(p) for p in qVersion().split(".")[:2]) >= (6, 9):
             component = QQmlComponent(engine)
@@ -423,13 +419,10 @@ class Webxdc(QObject):
         # accounts folders get separate storage.
         digest = hashlib.sha1(os.path.abspath(self._backend._accounts_dir).encode()).hexdigest()[:12]
         profile = self._create_profile(f"webxdc-{digest}")
-        profile.setSpellCheckEnabled(False)
-        profile.setPushServiceEnabled(False)
         self._handler = _SchemeHandler(self)
         profile.installUrlSchemeHandler(SCHEME, self._handler)
         self._interceptor = _Interceptor(self)
         profile.setUrlRequestInterceptor(self._interceptor)
-        profile.downloadRequested.connect(lambda download: download.cancel())
         self._profile = profile
         self.profileChanged.emit()
 
@@ -470,7 +463,7 @@ class Webxdc(QObject):
         if not WEBENGINE:
             self._backend.notice.emit("Apps need QtWebEngine")
             return
-        key = f"acc{acc}-msg{msg_id}"
+        key = _key(acc, msg_id)
         if key in self._instances:
             if href:
                 self.navigateRequested.emit(key, self._url(key, href))
@@ -501,22 +494,20 @@ class Webxdc(QObject):
         return f"webxdc://{key}/{href}"
 
     def _sync(self):
-        items = []
-        for key, inst in self._instances.items():
+        def item(key, inst):
             name = inst.info.get("name") or "App"
             if inst.info.get("document"):
                 name = f"{inst.info['document']} – {name}"
-            items.append(
-                {
-                    "key": key,
-                    "url": self._url(key, ""),
-                    "appName": name,
-                    "chatName": inst.chat_name,
-                    "icon": QUrl.fromLocalFile(inst.icon).toString() if inst.icon else "",
-                    "sourceCodeUrl": inst.info.get("sourceCodeUrl") or "",
-                }
-            )
-        self._apps.sync(items)
+            return {
+                "key": key,
+                "url": self._url(key, ""),
+                "appName": name,
+                "chatName": inst.chat_name,
+                "icon": QUrl.fromLocalFile(inst.icon).toString() if inst.icon else "",
+                "sourceCodeUrl": inst.info.get("sourceCodeUrl") or "",
+            }
+
+        self._apps.sync([item(key, inst) for key, inst in self._instances.items()])
 
     @Slot(str, result=QObject)
     def bridge(self, key):
@@ -548,19 +539,18 @@ class Webxdc(QObject):
         inst = self._instances.get(key)
         if not inst:
             return
-        if inst.acc != self._backend._acc:
-            self._backend.selectAccount(inst.acc)
+        self._select(inst.acc)
         self._backend.showMessage(inst.chat_id, inst.msg_id)
 
     @Slot(str, result="QVariantMap")
     def openLink(self, url):
-        """A link clicked in an app. Delta Chat invite/contact links are opened here. Web and
-        mailto: links are only described ({"external", "mail", "target"}): apps can "click"
-        links from scripts, so the app window asks before calling openExternal()."""
+        """A link clicked in an app: Delta Chat invites are opened, web and mailto: links only
+        described ({"external", "mail", "target"}); apps can "click" links from scripts, so
+        the app window asks before calling openExternal()."""
         lower = url.lower()
         if lower.startswith(("openpgp4fpr:", "https://i.delta.chat/")):
             self._backend.openUrl(url)
-        elif lower.startswith(("http://", "https://", "mailto:")):
+        elif lower.startswith(WEB_PREFIXES):
             q = QUrl(url)
             mail = lower.startswith("mailto:")
             return {"external": True, "mail": mail, "target": q.path() if mail else q.host()}
@@ -569,7 +559,7 @@ class Webxdc(QObject):
     @Slot(str)
     def openExternal(self, url):
         """Open a web or mailto: link from an app in the browser / email client."""
-        if url.lower().startswith(("http://", "https://", "mailto:")):
+        if url.lower().startswith(WEB_PREFIXES):
             QDesktopServices.openUrl(QUrl(url))
 
     def _leave_realtime(self, inst):
@@ -629,8 +619,7 @@ class Webxdc(QObject):
         if not file and not text.strip():
             return "nothing to send"
         self._shares[inst.key] = {"text": text, "file": file}
-        if inst.acc != self._backend._acc:
-            self._backend.selectAccount(inst.acc)
+        self._select(inst.acc)
         self.shareRequested.emit(inst.key)
         return ""
 
@@ -642,30 +631,37 @@ class Webxdc(QObject):
         if not share or not inst or not chat_id:
             return
         file = share["file"]
-        tmp = None
+        name = (os.path.basename(file["name"]) or "file") if file else None
         try:
-            path = name = view_type = None
-            if file:
-                tmp = tempfile.mkdtemp(prefix="deltacat-share-")
-                name = os.path.basename(file["name"]) or "file"
-                path = os.path.join(tmp, name)
-                with open(path, "wb") as f:
-                    f.write(file["bytes"])
-                view_type = view_type_for(name)
-            text, quote = self._draft_text(inst.acc, chat_id)
-            self._rpc.misc_set_draft(inst.acc, chat_id, share["text"] or text, path, name, quote, view_type)
+            self._set_draft(
+                inst.acc, chat_id, share["text"], name, file and file["bytes"], name and view_type_for(name)
+            )
         except Exception as e:
             self._backend.notice.emit(error_text(e))
             return
-        finally:
-            if tmp:
-                shutil.rmtree(tmp, ignore_errors=True)
         self._backend.openChat(chat_id)
         self._backend.reloadDraft()
 
+    def _set_draft(self, acc, chat_id, text, name, data, view_type, check=None):
+        """Put `text` (or else the draft's text) and the file `name` with `data` (if any)
+        into a chat's draft, keeping its quote; `check(path)` may reject the file."""
+        tmp = tempfile.mkdtemp(prefix="deltacat-draft-") if name else None
+        try:
+            path = None
+            if name:
+                path = os.path.join(tmp, name)
+                with open(path, "wb") as f:
+                    f.write(data)
+                if check:
+                    check(path)
+            draft_text, quote = self._draft_text(acc, chat_id)
+            self._rpc.misc_set_draft(acc, chat_id, text or draft_text, path, name, quote, view_type)
+        finally:
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+
     def _draft_text(self, acc, chat_id):
-        """Text and quoted message of a chat's draft (incl. what is typed in the composer
-        right now), kept when an app puts something into the draft."""
+        """Text and quoted message id of a chat's draft, incl. what is typed right now."""
         backend = self._backend
         if acc == backend._acc and chat_id == backend._chat:
             backend.save_draft()
@@ -683,8 +679,7 @@ class Webxdc(QObject):
     # ------------------------------------------------------------------ core events
 
     def on_event(self, acc, kind, ev):
-        msg_id = ev.get("msgId")
-        key = f"acc{acc}-msg{msg_id}"
+        key = _key(acc, ev.get("msgId"))
         inst = self._instances.get(key)
         if kind == "IncomingWebxdcNotify":
             self._notify(acc, ev)
@@ -701,7 +696,7 @@ class Webxdc(QObject):
     def _notify(self, acc, ev):
         backend = self._backend
         msg_id = ev.get("msgId")
-        if not backend._settings.notificationsEnabled or f"acc{acc}-msg{msg_id}" in self._active:
+        if not backend._settings.notificationsEnabled or _key(acc, msg_id) in self._active:
             return
         rpc = self._rpc
         try:

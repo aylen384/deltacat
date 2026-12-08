@@ -1,9 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// One row with avatar and name, used by the member list and "Chats in common" so both
-// look and behave the same (hover background, hand cursor, 11 pt name).
-// Extra items (e.g. an action button) can be placed at the end as children.
+// Clickable row with avatar and name; children (e.g. buttons) go at the end.
 Item {
     id: row
 
@@ -18,7 +16,6 @@ Item {
 
     width: ListView.view ? ListView.view.width : implicitWidth
     implicitHeight: 48
-    height: implicitHeight
 
     Rectangle {
         anchors.fill: parent

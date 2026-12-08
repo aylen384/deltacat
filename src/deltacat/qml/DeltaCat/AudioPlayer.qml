@@ -1,9 +1,8 @@
 import QtQuick
 import QtMultimedia
 
-// The timeline's one audio player for audio files and voice messages. Loaded by URL on
-// first use, so QtMultimedia is only initialized then. Lives outside the delegates, so
-// playback goes on while the message is scrolled out of view.
+// The timeline's audio player. Loaded on first use, so QtMultimedia is only initialized
+// then; outside the delegates, so playback goes on while scrolled out of view.
 Item {
     id: root
 
@@ -16,23 +15,20 @@ Item {
     readonly property string errorString: player.errorString
 
     function toggle(id, url) {
-        if (id !== msgId) {
+        if (id === msgId && playing)
+            return player.pause()
+        if (id !== msgId)
             load(id, url)
-            player.play()
-        } else if (playing) {
-            player.pause()
-        } else {
-            player.play()
-        }
+        player.play()
     }
 
     function seek(id, url, ms) {
-        if (id !== msgId) {
-            // Positions only apply once the file is loaded.
+        if (id === msgId) {
+            player.setPosition(ms)
+        } else {
+            // Applied once the file is loaded.
             load(id, url)
             pendingSeek = ms
-        } else {
-            player.setPosition(ms)
         }
         if (!playing)
             player.play()
@@ -59,8 +55,7 @@ Item {
                 player.setPosition(root.pendingSeek)
                 root.pendingSeek = -1
             } else if (mediaStatus === MediaPlayer.EndOfMedia) {
-                // Back to the start, ready to play again.
-                player.stop()
+                player.stop() // Back to the start.
             }
         }
     }

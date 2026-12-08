@@ -3,12 +3,22 @@
 import os
 
 from PySide6.QtCore import QObject, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-LOGO = os.path.join(HERE, "qml", "DeltaCat", "deltacat.svg")
+from .util import antialiased_painter
+
+LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qml", "DeltaCat", "deltacat.svg")
+
+
+def raise_window(w):
+    """Show, raise and focus a (possibly minimized or hidden) window."""
+    if w.visibility() in (w.Visibility.Minimized, w.Visibility.Hidden):
+        w.showNormal()
+    w.show()
+    w.raise_()
+    w.requestActivate()
 
 
 def _icon(unread):
@@ -18,8 +28,7 @@ def _icon(unread):
     for size in (16, 22, 24, 32, 48, 64):
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p = antialiased_painter(pm)
         renderer.render(p, QRectF(0, 0, size, size))
         if unread:
             d = size * 0.58
@@ -48,16 +57,13 @@ class Tray(QObject):
 
         self._tray = QSystemTrayIcon(self)
         self._tray.activated.connect(self._on_activated)
+        self._menu = QMenu()
+        self._menu.addAction("Show DeltaCat", self.show_window)
+        self._menu.addSeparator()
+        self._menu.addAction("Quit", lambda: window.close())
+        self._tray.setContextMenu(self._menu)
 
-        menu = QMenu()
-        menu.addAction("Show DeltaCat", self.show_window)
-        menu.addSeparator()
-        menu.addAction("Quit", lambda: window.close())
-        self._menu = menu
-        self._tray.setContextMenu(menu)
-
-        model = backend.accounts
-        self._model = model
+        self._model = model = backend.accounts
         for sig in (model.dataChanged, model.rowsInserted, model.rowsRemoved, model.modelReset):
             sig.connect(self._update)
         self._update()
@@ -75,17 +81,11 @@ class Tray(QObject):
         self._tray.setToolTip(f"DeltaCat – {unread} unread message{'s' if unread != 1 else ''}" if unread else "DeltaCat")
 
     def show_window(self):
-        w = self._window
-        if w.visibility() in (w.Visibility.Minimized, w.Visibility.Hidden):
-            w.showNormal()
-        w.show()
-        w.raise_()
-        w.requestActivate()
+        raise_window(self._window)
 
     def _on_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
-            w = self._window
-            if w.isActive():
-                w.showMinimized()
+            if self._window.isActive():
+                self._window.showMinimized()
             else:
                 self.show_window()

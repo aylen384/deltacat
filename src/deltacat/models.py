@@ -84,86 +84,24 @@ class SyncListModel(QAbstractListModel):
 
     @Slot(str, "QVariant", result=int)
     def indexOf(self, role, value):
-        for i, it in enumerate(self._items):
-            if it.get(role) == value:
-                return i
-        return -1
+        return next((i for i, it in enumerate(self._items) if it.get(role) == value), -1)
 
 
 class AccountsModel(SyncListModel):
-    ROLES = ["key", "accountId", "name", "addr", "tag", "avatar", "color", "unread", "configured"]
+    ROLES = "key accountId name addr tag avatar color unread configured".split()
 
 
 class ChatsModel(SyncListModel):
-    ROLES = [
-        "key",
-        "chatId",
-        "isArchiveLink",
-        "name",
-        "avatar",
-        "color",
-        "summary",
-        "time",
-        "unread",
-        "muted",
-        "pinned",
-        "isGroup",
-        "isContactRequest",
-        "msgState",
-    ]
+    ROLES = """key chatId isArchiveLink name avatar color summary time unread muted pinned isGroup
+        isContactRequest msgState""".split()
 
 
 class MessagesModel(SyncListModel):
-    ROLES = [
-        "key",
-        "msgId",
-        "isInfo",
-        "text",
-        "plainText",
-        "emojiOnly",
-        "senderId",
-        "senderName",
-        "senderColor",
-        "senderAvatar",
-        "outgoing",
-        "time",
-        "fullTime",
-        "daySeparator",
-        "showHeader",
-        "viewType",
-        "file",
-        "fileName",
-        "fileSize",
-        "duration",
-        "imgWidth",
-        "imgHeight",
-        "thumbnail",
-        "quoteText",
-        "quoteSender",
-        "quoteColor",
-        "quoteMsgId",
-        "deliveryState",
-        "error",
-        "reactions",
-        "edited",
-        "forwarded",
-        "downloadAvailable",
-        "canEdit",
-        "callVideo",
-        "callState",
-        "callDuration",
-        "webxdcName",
-        "webxdcIcon",
-        "webxdcSummary",
-        "webxdcInfo",
-        "vcardName",
-        "vcardAddr",
-        "vcardColor",
-        "vcardAvatar",
-        "pinned",
-        "canPin",
-        "pinTargetId",
-    ]
+    ROLES = """key msgId isInfo text plainText emojiOnly senderId senderName senderColor senderAvatar outgoing
+        time fullTime daySeparator showHeader viewType file fileName fileSize duration imgWidth imgHeight
+        thumbnail quoteText quoteSender quoteColor quoteMsgId deliveryState error reactions edited forwarded
+        downloadAvailable canEdit callVideo callState callDuration webxdcName webxdcIcon webxdcSummary
+        webxdcInfo vcardName vcardAddr vcardColor vcardAvatar pinned canPin pinTargetId""".split()
 
     hasMoreChanged = Signal()
 

@@ -21,14 +21,7 @@ Popup {
     function buildIndex() {
         if (index)
             return
-        const seen = {}
-        const all = []
-        for (const c of Emojis.categories)
-            for (const e of c.emojis)
-                if (!seen[e]) {
-                    seen[e] = true
-                    all.push(e)
-                }
+        const all = [...new Set([].concat(...Emojis.categories.map(c => c.emojis)))]
         const names = Backend.emojiNames(all)
         index = all.map((e, i) => ({ e: e, n: names[i] }))
     }
@@ -37,7 +30,6 @@ Popup {
     width: 352
     height: showQuick ? 444 : 400
     padding: 8
-    modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -66,6 +58,36 @@ Popup {
         radius: 6
     }
 
+    component EmojiButton: AbstractButton {
+        id: button
+
+        property int emojiSize: 22
+        property int radius: 4
+        property bool selected: false
+
+        hoverEnabled: true
+
+        background: Rectangle {
+            radius: button.radius
+            color: button.hovered ? Theme.hover : "transparent"
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 2
+                visible: button.selected
+                color: Theme.highlight
+            }
+        }
+
+        contentItem: Text {
+            text: button.text
+            font.pointSize: Theme.fs(button.emojiSize)
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+
     contentItem: ColumnLayout {
         spacing: 6
 
@@ -88,27 +110,15 @@ Popup {
             Repeater {
                 model: Emojis.quickReactions
 
-                delegate: AbstractButton {
-                    id: quickButton
-
+                delegate: EmojiButton {
                     required property string modelData
 
                     width: 40
                     height: 40
-                    hoverEnabled: true
+                    radius: 20
+                    emojiSize: 24
+                    text: modelData
                     onClicked: picker.pick(modelData)
-
-                    background: Rectangle {
-                        radius: 20
-                        color: quickButton.hovered ? Theme.hover : "transparent"
-                    }
-
-                    contentItem: Text {
-                        text: quickButton.modelData
-                        font.pointSize: Theme.fs(24)
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
                 }
             }
         }
@@ -128,36 +138,16 @@ Popup {
             Repeater {
                 model: Emojis.categories
 
-                delegate: AbstractButton {
-                    id: catButton
-
+                delegate: EmojiButton {
                     required property var modelData
                     required property int index
 
                     width: 40
                     height: 34
-                    hoverEnabled: true
+                    emojiSize: 18
+                    selected: picker.category === index
+                    text: modelData.emojis[0]
                     onClicked: picker.category = index
-
-                    background: Rectangle {
-                        color: catButton.hovered ? Theme.hover : "transparent"
-                        radius: 4
-
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            width: parent.width
-                            height: 2
-                            visible: picker.category === catButton.index
-                            color: Theme.highlight
-                        }
-                    }
-
-                    contentItem: Text {
-                        text: catButton.modelData.emojis[0]
-                        font.pointSize: Theme.fs(18)
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
 
                     ToolTip.visible: hovered
                     ToolTip.text: modelData.name
@@ -181,27 +171,13 @@ Popup {
                 flickable: grid
             }
 
-            delegate: AbstractButton {
-                id: emojiButton
-
+            delegate: EmojiButton {
                 required property string modelData
 
                 width: grid.cellWidth
                 height: grid.cellHeight
-                hoverEnabled: true
+                text: modelData
                 onClicked: picker.pick(modelData)
-
-                background: Rectangle {
-                    radius: 4
-                    color: emojiButton.hovered ? Theme.hover : "transparent"
-                }
-
-                contentItem: Text {
-                    text: emojiButton.modelData
-                    font.pointSize: Theme.fs(22)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
             }
 
             Text {

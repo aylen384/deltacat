@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Group / channel settings: name, topic (description) and member management.
-Popup {
+ModalDialog {
     id: dialog
 
     readonly property var info: Backend.chatInfo
@@ -26,13 +26,8 @@ Popup {
     signal mediaRequested
     signal avatarRequested(string path, string name)
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(520, parent.width - 32)
-    height: Math.min(640, parent.height - 32)
-    modal: true
-    focus: true
-    padding: 20
+    preferredWidth: 520
+    height: fitHeight(640)
 
     function reload() {
         members = Backend.chatMembers()
@@ -54,8 +49,6 @@ Popup {
     readonly property bool dirty: nameField.text !== loadedName || topicField.text !== loadedTopic
 
     onOpened: {
-        // Take keyboard focus so Esc closes the dialog right away.
-        contentItem.forceActiveFocus()
         adding = false
         searching = false
         searchField.text = ""
@@ -76,16 +69,6 @@ Popup {
         }
     }
 
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
-    }
-
     contentItem: ColumnLayout {
         spacing: 12
 
@@ -93,46 +76,17 @@ Popup {
             Layout.fillWidth: true
             spacing: Theme.paddingLarge
 
-            Item {
+            EditableAvatar {
                 Layout.preferredWidth: 56
                 Layout.preferredHeight: 56
+                url: dialog.info.avatar || ""
+                name: dialog.info.name || ""
+                avatarColor: dialog.info.color || Theme.highlight
+                editable: dialog.canManage
+                interactive: dialog.canManage || !!dialog.info.avatar
+                onTapped: dialog.canManage ? pictureMenu.popup() : dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
 
-                Avatar {
-                    id: groupAvatar
-                    anchors.fill: parent
-                    url: dialog.info.avatar || ""
-                    name: dialog.info.name || ""
-                    avatarColor: dialog.info.color || Theme.highlight
-                }
-
-                // Edit overlay, shown on hover when the picture can be changed.
-                Rectangle {
-                    anchors.fill: parent
-                    radius: width / 2
-                    visible: dialog.canManage && avatarHover.hovered
-                    color: Qt.rgba(0, 0, 0, 0.5)
-
-                    Icon {
-                        anchors.centerIn: parent
-                        width: 24
-                        height: 24
-                        iconName: "edit"
-                        color: "white"
-                    }
-                }
-
-                HoverHandler {
-                    id: avatarHover
-                    enabled: dialog.canManage || !!dialog.info.avatar
-                    cursorShape: Qt.PointingHandCursor
-                }
-
-                TapHandler {
-                    enabled: dialog.canManage || !!dialog.info.avatar
-                    onTapped: dialog.canManage ? pictureMenu.popup() : dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
-                }
-
-                ToolTip.visible: avatarHover.hovered
+                ToolTip.visible: hovered
                 ToolTip.text: dialog.canManage ? qsTr("Change picture") : qsTr("View picture")
                 ToolTip.delay: 500
 
@@ -167,12 +121,9 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 0
 
-                Text {
+                DialogTitle {
                     Layout.fillWidth: true
                     text: dialog.isChannel ? qsTr("Channel settings") : qsTr("Group settings")
-                    color: Theme.text
-                    font.pointSize: Theme.fs(18)
-                    font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
 
@@ -190,56 +141,15 @@ Popup {
             readOnly: !dialog.canManage
         }
 
-        // Topic: multi-line, styled like NTextField.
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(Math.max(64, topicField.implicitHeight + 24), 140)
-            color: Theme.base
-            radius: 2
-
-            Text {
-                x: 8
-                y: 5
-                text: qsTr("Topic")
-                font.pointSize: Theme.fs(11)
-                color: topicField.activeFocus ? Theme.highlight : Theme.buttonText
-            }
-
-            ScrollView {
-                anchors.fill: parent
-                anchors.topMargin: 20
-                anchors.bottomMargin: 2
-
-                TextArea {
-                    id: topicField
-                    readOnly: !dialog.canManage
-                    placeholderText: dialog.canManage ? qsTr("Describe what this chat is about") : qsTr("No topic")
-                    placeholderTextColor: Theme.buttonText
-                    color: Theme.text
-                    selectionColor: Theme.highlight
-                    selectedTextColor: Theme.highlightedText
-                    wrapMode: TextEdit.Wrap
-                    selectByMouse: true
-                    leftPadding: 8
-                    rightPadding: 8
-                    topPadding: 2
-                    background: null
-                }
-            }
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: topicField.activeFocus ? 2 : 1
-                color: topicField.activeFocus ? Theme.highlight : Theme.separator
-            }
+        LabeledTextArea {
+            id: topicField
+            label: qsTr("Topic")
+            readOnly: !dialog.canManage
+            placeholderText: dialog.canManage ? qsTr("Describe what this chat is about") : qsTr("No topic")
         }
 
-        RowLayout {
+        DialogButtons {
             visible: dialog.canManage && dialog.dirty
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
 
             NButton {
                 text: qsTr("Revert")

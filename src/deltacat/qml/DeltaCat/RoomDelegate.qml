@@ -25,18 +25,24 @@ ItemDelegate {
     readonly property color textColor: selected ? Theme.highlightedText : Theme.text
     readonly property color subTextColor: selected ? Theme.highlightedText : Theme.buttonText
 
+    // A bit more than two lines of text.
+    readonly property int avatarSize: Math.round(Theme.fs(14) * 1.333 * 2.5)
+
     width: ListView.view.width
     height: avatarSize + 12
     padding: 0
+    leftPadding: 2 + Theme.paddingMedium
+    rightPadding: 4 + Theme.paddingMedium
     hoverEnabled: true
 
-    // Avatar a bit more than two lines of text, small padding.
-    readonly property int avatarSize: Math.round(Theme.fs(14) * 1.333 * 2.5)
+    component SmallIcon: Icon {
+        Layout.preferredWidth: 14
+        Layout.preferredHeight: 14
+    }
 
     background: Rectangle {
         color: del.selected ? Theme.highlight : del.hovered ? Theme.hover : "transparent"
 
-        // Unread indicator
         Rectangle {
             width: 3
             height: parent.height
@@ -47,10 +53,6 @@ ItemDelegate {
 
     contentItem: RowLayout {
         spacing: Theme.paddingMedium
-
-        Item {
-            Layout.preferredWidth: 2
-        }
 
         Avatar {
             Layout.preferredWidth: del.avatarSize
@@ -92,19 +94,15 @@ ItemDelegate {
                     elide: Text.ElideRight
                 }
 
-                Icon {
+                SmallIcon {
                     visible: del.pinned
                     iconName: "pin"
-                    Layout.preferredWidth: 14
-                    Layout.preferredHeight: 14
                     color: del.subTextColor
                 }
 
-                Icon {
+                SmallIcon {
                     visible: del.muted
                     iconName: "muted"
-                    Layout.preferredWidth: 14
-                    Layout.preferredHeight: 14
                     color: del.subTextColor
                 }
 
@@ -136,11 +134,9 @@ ItemDelegate {
                     }
                 }
 
-                Icon {
+                SmallIcon {
                     visible: del.msgState !== ""
                     iconName: del.msgState === "read" ? "checkAll" : del.msgState === "delivered" ? "check" : del.msgState === "failed" ? "error" : "clock"
-                    Layout.preferredWidth: 14
-                    Layout.preferredHeight: 14
                     color: del.msgState === "failed" ? Theme.red : del.subTextColor
                 }
 
@@ -162,10 +158,6 @@ ItemDelegate {
                     textColor: del.selected ? Theme.highlight : "white"
                 }
             }
-        }
-
-        Item {
-            Layout.preferredWidth: 4
         }
     }
 

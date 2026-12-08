@@ -10,20 +10,31 @@ Rectangle {
     signal sent
     readonly property bool editing: !!Backend.reply.editId
     readonly property bool replying: !!Backend.reply.msgId
-    // A file waiting in the chat's draft (put there by an app's "send to chat").
+    // A file in the chat's draft (put there by an app's "send to chat").
     readonly property bool hasDraftFile: !editing && !!Backend.draft.file
+    readonly property color accent: editing ? Theme.highlight : Backend.reply.color || Theme.highlight
+    readonly property bool draftIsImage: Backend.draft.viewType === "Image" || Backend.draft.viewType === "Gif"
 
     implicitHeight: column.implicitHeight
     color: Theme.window
+
+    // Bottom-aligned, so it stays put while the input grows.
+    component BarButton: IconButton {
+        Layout.alignment: Qt.AlignBottom
+        Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
+    }
 
     function focusInput() {
         input.forceActiveFocus()
     }
 
-    function startEdit(msgId) {
-        const text = Backend.startEdit(msgId)
+    function setText(text) {
         input.text = text
         input.cursorPosition = text.length
+    }
+
+    function startEdit(msgId) {
+        setText(Backend.startEdit(msgId))
         focusInput()
     }
 
@@ -32,13 +43,10 @@ Rectangle {
         if (text.trim() === "" && !hasDraftFile)
             return
         input.clear()
-        if (Backend.sendText(text)) {
+        if (Backend.sendText(text))
             sent()
-        } else {
-            // Not sent: keep the text so it can be retried.
-            input.text = text
-            input.cursorPosition = text.length
-        }
+        else
+            setText(text) // Kept for a retry.
     }
 
     function cancel() {
@@ -58,11 +66,9 @@ Rectangle {
             if (composer.editing)
                 return
             const text = Backend.draft.text || ""
-            input.text = text
-            if (text !== "" || !!Backend.draft.file) {
-                input.cursorPosition = text.length
+            composer.setText(text)
+            if (text !== "" || !!Backend.draft.file)
                 Qt.callLater(composer.focusInput)
-            }
         }
     }
 
@@ -87,7 +93,7 @@ Rectangle {
                 y: 8
                 width: 3
                 height: parent.height - 12
-                color: composer.editing ? Theme.highlight : Backend.reply.color || Theme.highlight
+                color: composer.accent
             }
 
             Column {
@@ -99,7 +105,7 @@ Rectangle {
                 Text {
                     width: parent.width
                     text: composer.editing ? qsTr("Editing message") : qsTr("Replying to %1").arg(Backend.reply.sender || "")
-                    color: composer.editing ? Theme.highlight : Backend.reply.color || Theme.highlight
+                    color: composer.accent
                     font.pointSize: Theme.fs(12)
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
@@ -145,49 +151,17 @@ Rectangle {
                     anchors.rightMargin: 4
                     spacing: 10
 
-                    Image {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        visible: Backend.draft.viewType === "Image" || Backend.draft.viewType === "Gif"
-                        source: visible ? Backend.draft.fileUrl : ""
-                        sourceSize: Qt.size(72, 72)
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
+                    MediaIcon {
+                        size: 36
+                        iconSize: 20
+                        iconName: Backend.draft.viewType === "Webxdc" ? "apps" : "file"
+                        source: composer.draftIsImage ? Backend.draft.fileUrl : ""
                     }
 
-                    Rectangle {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        visible: !(Backend.draft.viewType === "Image" || Backend.draft.viewType === "Gif")
-                        radius: 18
-                        color: Theme.highlight
-
-                        Icon {
-                            anchors.centerIn: parent
-                            width: 20
-                            height: 20
-                            color: "white"
-                            iconName: Backend.draft.viewType === "Webxdc" ? "apps" : "file"
-                        }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: Backend.draft.fileName || ""
-                            color: Theme.text
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideMiddle
-                        }
-
-                        Text {
-                            text: Backend.draft.fileSize || ""
-                            color: Theme.buttonText
-                            font.pointSize: Theme.fs(12)
-                        }
+                    CardLabel {
+                        title: Backend.draft.fileName || ""
+                        titleElide: Text.ElideMiddle
+                        subtitle: Backend.draft.fileSize || ""
                     }
 
                     IconButton {
@@ -200,26 +174,19 @@ Rectangle {
         }
 
         RowLayout {
-            width: parent.width
+            x: 2 * Theme.paddingSmall
+            width: parent.width - 4 * Theme.paddingSmall
             // Matches the chat list footer when empty, grows with multi-line input.
             height: Math.min(Math.max(Theme.bottomBarHeight, input.implicitHeight + 8), 220)
             spacing: Theme.paddingSmall
 
-            Item {
-                Layout.preferredWidth: Theme.paddingSmall
-            }
-
-            IconButton {
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
+            BarButton {
                 iconName: "attach"
                 tip: qsTr("Send a file")
                 onClicked: fileDialog.open()
             }
 
-
             ScrollView {
-                id: scroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.topMargin: 4
@@ -242,37 +209,28 @@ Rectangle {
                     onTextChanged: Backend.setComposerText(text)
 
                     Keys.onPressed: event => {
-                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier))
                             composer.send()
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Up && input.text === "") {
-                            const text = Backend.editLastMessage()
-                            if (text) {
-                                input.text = text
-                                input.cursorPosition = text.length
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Escape && (composer.editing || composer.replying)) {
+                        else if (event.key === Qt.Key_Up && input.text === "")
+                            composer.setText(Backend.editLastMessage() || "")
+                        else if (event.key === Qt.Key_Escape && (composer.editing || composer.replying))
                             composer.cancel()
-                            event.accepted = true
-                        }
+                        else
+                            return
+                        event.accepted = true
                     }
                 }
             }
 
-            IconButton {
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
+            BarButton {
                 visible: Backend.webxdc.available
                 iconName: "apps"
                 tip: qsTr("Add an app from the app store")
                 onClicked: Backend.webxdc.openStore(Backend.currentChatId)
             }
 
-            IconButton {
+            BarButton {
                 id: emojiButton
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
                 iconName: "emoji"
                 tip: qsTr("Emoji")
                 onClicked: composer.emojiPicker.openFor(emojiButton, emoji => {
@@ -281,17 +239,11 @@ Rectangle {
                 }, false)
             }
 
-            IconButton {
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: (Theme.bottomBarHeight - 32) / 2
+            BarButton {
                 iconName: composer.editing ? "check" : "send"
                 iconColor: input.text.trim() !== "" || composer.hasDraftFile ? Theme.highlight : Theme.buttonText
                 tip: composer.editing ? qsTr("Save") : qsTr("Send")
                 onClicked: composer.send()
-            }
-
-            Item {
-                Layout.preferredWidth: Theme.paddingSmall
             }
         }
     }

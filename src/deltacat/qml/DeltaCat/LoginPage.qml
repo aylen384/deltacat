@@ -21,22 +21,6 @@ Rectangle {
 
     color: Theme.window
 
-    component SectionTitle: Text {
-        Layout.fillWidth: true
-        Layout.topMargin: 12
-        color: Theme.highlight
-        font.pointSize: Theme.fs(12)
-        font.weight: Font.Bold
-        font.capitalization: Font.AllUppercase
-    }
-
-    component Hint: Text {
-        Layout.fillWidth: true
-        color: Theme.buttonText
-        font.pointSize: Theme.fs(12)
-        wrapMode: Text.Wrap
-    }
-
     // Link field with scan button and a line saying what the link will do.
     component LinkInput: ColumnLayout {
         id: linkInput
@@ -67,7 +51,7 @@ Rectangle {
             }
         }
 
-        Hint {
+        HintText {
             visible: !!linkInput.check.text
             text: linkInput.check.text || ""
             color: linkInput.check.ok ? Theme.buttonText : Theme.red
@@ -109,50 +93,14 @@ Rectangle {
                 font.weight: Font.DemiBold
             }
 
-            TabBar {
-                id: tabs
+            UnderlineTabBar {
                 Layout.fillWidth: true
+                tabs: [qsTr("New profile"), qsTr("I already have a profile")]
                 currentIndex: page.mode
                 onCurrentIndexChanged: page.mode = currentIndex
-                background: null
-
-                Repeater {
-                    model: [qsTr("New profile"), qsTr("I already have a profile")]
-
-                    delegate: TabButton {
-                        id: tab
-
-                        required property string modelData
-
-                        text: modelData
-
-                        contentItem: Text {
-                            text: tab.text
-                            color: tab.checked ? Theme.highlight : Theme.buttonText
-                            font.pointSize: Theme.fontSize
-                            font.weight: Font.DemiBold
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        background: Rectangle {
-                            color: "transparent"
-
-                            Rectangle {
-                                anchors.bottom: parent.bottom
-                                width: parent.width
-                                height: 2
-                                color: tab.checked ? Theme.highlight : Theme.separator
-                            }
-                        }
-
-                        HoverHandler {
-                            cursorShape: Qt.PointingHandCursor
-                        }
-                    }
-                }
             }
 
-            // ------------------------------------------------------------ New profile
+            // New profile
             ColumnLayout {
                 visible: page.mode === 0
                 Layout.fillWidth: true
@@ -165,40 +113,26 @@ Rectangle {
                     placeholderText: qsTr("optional")
                 }
 
-                Hint {
-                    text: relayRow.visible ? qsTr("Your profile is created on this chatmail relay. Enter its domain (e.g. nine.testrun.org) or a DCACCOUNT: link.")
-                                           : qsTr("A new profile with a free chatmail address will be created on the fastest available relay.")
+                HintText {
+                    text: relayField.visible ? qsTr("Your profile is created on this chatmail relay. Enter its domain (e.g. nine.testrun.org) or a DCACCOUNT: link.")
+                                             : qsTr("A new profile with a free chatmail address will be created on the fastest available relay.")
                 }
 
-                RowLayout {
-                    id: relayRow
+                NTextField {
+                    id: relayField
                     visible: false
                     Layout.fillWidth: true
-
-                    NTextField {
-                        id: relayField
-                        Layout.fillWidth: true
-                        label: qsTr("Relay")
-                        placeholderText: "nine.testrun.org"
-                        onAccepted: createButton.clicked()
-                    }
+                    label: qsTr("Relay")
+                    placeholderText: "nine.testrun.org"
+                    onAccepted: createButton.clicked()
                 }
 
-                Text {
-                    text: relayRow.visible ? qsTr("Use the fastest relay instead") : qsTr("Choose a relay…")
-                    color: Theme.highlight
-                    font.pointSize: Theme.fs(12)
-
-                    HoverHandler {
-                        cursorShape: Qt.PointingHandCursor
-                    }
-
-                    TapHandler {
-                        onTapped: {
-                            relayRow.visible = !relayRow.visible
-                            if (!relayRow.visible)
-                                relayField.text = ""
-                        }
+                LinkText {
+                    text: relayField.visible ? qsTr("Use the fastest relay instead") : qsTr("Choose a relay…")
+                    onClicked: {
+                        relayField.visible = !relayField.visible
+                        if (!relayField.visible)
+                            relayField.text = ""
                     }
                 }
 
@@ -207,15 +141,15 @@ Rectangle {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: 220
                     text: qsTr("Create profile")
-                    enabled: !relayRow.visible || relayField.text.trim() !== ""
-                    onClicked: Backend.createProfile(nameField.text, relayRow.visible ? relayField.text : "")
+                    enabled: !relayField.visible || relayField.text.trim() !== ""
+                    onClicked: Backend.createProfile(nameField.text, relayField.visible ? relayField.text : "")
                 }
 
                 SectionTitle {
                     text: qsTr("Got an invite or profile link?")
                 }
 
-                Hint {
+                HintText {
                     text: qsTr("Invite links create your profile and start the chat right away. Profile links (DCACCOUNT:/DCLOGIN:) set up the profile on that server.")
                 }
 
@@ -235,7 +169,7 @@ Rectangle {
                 }
             }
 
-            // ------------------------------------------------------------ Existing profile
+            // Existing profile
             ColumnLayout {
                 visible: page.mode === 1
                 Layout.fillWidth: true
@@ -245,7 +179,7 @@ Rectangle {
                     text: qsTr("Add as second device")
                 }
 
-                Hint {
+                HintText {
                     text: qsTr("On your other device open Settings → Add second device, then scan the code shown there (or paste it). Both devices need to be on the same network.")
                 }
 
@@ -266,7 +200,7 @@ Rectangle {
                     text: qsTr("Restore from backup")
                 }
 
-                Hint {
+                HintText {
                     text: qsTr("Import a backup file exported by Delta Chat (Settings → Backup).")
                 }
 

@@ -12,6 +12,5 @@ Item {
         source: parent.iconName ? "image://icon/" + parent.iconName + "/" + Theme.hex(parent.color) : ""
         sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
         fillMode: Image.PreserveAspectFit
-        smooth: true
     }
 }

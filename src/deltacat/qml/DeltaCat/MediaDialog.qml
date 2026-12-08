@@ -2,9 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// "Apps & media" of a chat (or of all chats: chatId 0): apps, images & videos, audio and
-// files, newest first.
-Popup {
+// "Apps & media" of a chat (or of all chats: chatId 0), newest first.
+ModalDialog {
     id: dialog
 
     property int chatId: 0
@@ -27,14 +26,8 @@ Popup {
     signal showInChatRequested(int chatId, int msgId)
     signal vcardRequested(int msgId, string name)
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(760, parent.width - 32)
-    height: Math.min(620, parent.height - 32)
-    modal: true
-    focus: true
-    padding: 20
-    onOpened: contentItem.forceActiveFocus()
+    preferredWidth: 760
+    height: fitHeight(620)
 
     function show(id, name) {
         chatId = id
@@ -71,19 +64,7 @@ Popup {
     }
 
     function iconFor(viewType) {
-        switch (viewType) {
-        case "Audio":
-        case "Voice":
-            return "audio"
-        case "Video":
-            return "video"
-        case "Webxdc":
-            return "apps"
-        case "Vcard":
-            return "person"
-        default:
-            return "file"
-        }
+        return ({ Audio: "audio", Voice: "audio", Video: "video", Webxdc: "apps", Vcard: "person" })[viewType] || "file"
     }
 
     Connections {
@@ -97,16 +78,6 @@ Popup {
         }
     }
 
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
-    }
-
     contentItem: ColumnLayout {
         spacing: 12
 
@@ -116,11 +87,8 @@ Popup {
             Layout.fillWidth: true
             spacing: 2
 
-            Text {
+            DialogTitle {
                 text: qsTr("Apps & media")
-                color: Theme.text
-                font.pointSize: Theme.fs(18)
-                font.weight: Font.Bold
             }
 
             Text {
@@ -240,20 +208,12 @@ Popup {
                             visible: tile.modelData.viewType === "Video"
                             spacing: 6
 
-                            Rectangle {
+                            CircleIcon {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: 44
-                                height: 44
-                                radius: 22
+                                size: 44
+                                iconSize: 26
+                                iconName: "play"
                                 color: tile.modelData.thumbnail ? Qt.rgba(0, 0, 0, 0.5) : Theme.highlight
-
-                                Icon {
-                                    anchors.centerIn: parent
-                                    width: 26
-                                    height: 26
-                                    color: "white"
-                                    iconName: "play"
-                                }
                             }
 
                             Text {
@@ -376,56 +336,15 @@ Popup {
                         anchors.rightMargin: 6
                         spacing: 10
 
-                        Image {
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
-                            visible: row.modelData.icon !== ""
+                        MediaIcon {
                             source: row.modelData.icon
-                            sourceSize: Qt.size(80, 80)
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
+                            iconName: dialog.iconFor(row.modelData.viewType)
                         }
 
-                        Rectangle {
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
-                            visible: row.modelData.icon === ""
-                            radius: 20
-                            color: Theme.highlight
-
-                            Icon {
-                                anchors.centerIn: parent
-                                width: 22
-                                height: 22
-                                color: "white"
-                                iconName: dialog.iconFor(row.modelData.viewType)
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: row.modelData.name
-                                color: Theme.text
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideMiddle
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: {
-                                    const detail = row.modelData.viewType === "Webxdc" ? row.modelData.summary : row.modelData.fileSize
-                                    const posted = dialog.postedText(row.modelData)
-                                    return [posted, detail].filter(t => !!t).join("  ·  ")
-                                }
-                                visible: text !== ""
-                                color: Theme.buttonText
-                                font.pointSize: Theme.fs(12)
-                                elide: Text.ElideRight
-                            }
+                        CardLabel {
+                            title: row.modelData.name
+                            titleElide: Text.ElideMiddle
+                            subtitle: [dialog.postedText(row.modelData), row.modelData.viewType === "Webxdc" ? row.modelData.summary : row.modelData.fileSize].filter(t => !!t).join("  ·  ")
                         }
 
                         Text {
@@ -463,16 +382,13 @@ Popup {
                 wrapMode: Text.Wrap
                 color: Theme.buttonText
                 text: {
-                    switch (dialog.tab) {
-                    case "apps":
-                        return dialog.allChats ? qsTr("No apps in your chats yet.") : qsTr("No apps in this chat yet. Send an app (.xdc file) with the attach button.")
-                    case "gallery":
-                        return dialog.allChats ? qsTr("No images or videos in your chats yet.") : qsTr("No images or videos in this chat yet.")
-                    case "audio":
-                        return dialog.allChats ? qsTr("No audio or voice messages in your chats yet.") : qsTr("No audio or voice messages in this chat yet.")
-                    default:
-                        return dialog.allChats ? qsTr("No files in your chats yet.") : qsTr("No files in this chat yet.")
+                    const texts = {
+                        apps: [qsTr("No apps in your chats yet."), qsTr("No apps in this chat yet. Send an app (.xdc file) with the attach button.")],
+                        gallery: [qsTr("No images or videos in your chats yet."), qsTr("No images or videos in this chat yet.")],
+                        audio: [qsTr("No audio or voice messages in your chats yet."), qsTr("No audio or voice messages in this chat yet.")],
+                        files: [qsTr("No files in your chats yet."), qsTr("No files in this chat yet.")]
                     }
+                    return texts[dialog.tab][dialog.allChats ? 0 : 1]
                 }
             }
         }
@@ -488,38 +404,40 @@ Popup {
         id: itemMenu
 
         property var item: null
+        // Never null, for the bindings below.
+        readonly property var it: item || ({})
 
         NMenuItem {
-            text: !!itemMenu.item && itemMenu.item.viewType === "Webxdc" ? qsTr("Start app") : !!itemMenu.item && itemMenu.item.viewType === "Vcard" && itemMenu.item.vcardName !== "" ? qsTr("Start chat") : qsTr("Open")
-            enabled: !!itemMenu.item && (itemMenu.item.viewType !== "Webxdc" || Backend.webxdc.available)
+            text: itemMenu.it.viewType === "Webxdc" ? qsTr("Start app") : itemMenu.it.viewType === "Vcard" && itemMenu.it.vcardName !== "" ? qsTr("Start chat") : qsTr("Open")
+            enabled: itemMenu.it.viewType !== "Webxdc" || Backend.webxdc.available
             onTriggered: dialog.activate(itemMenu.item)
         }
         NMenuItem {
             text: qsTr("Open with system app")
-            visible: !!itemMenu.item && (itemMenu.item.viewType === "Image" || itemMenu.item.viewType === "Gif")
-            onTriggered: Qt.openUrlExternally(itemMenu.item.file)
+            visible: itemMenu.it.viewType === "Image" || itemMenu.it.viewType === "Gif"
+            onTriggered: Qt.openUrlExternally(itemMenu.it.file)
         }
         NMenuItem {
             text: qsTr("Show in chat")
-            onTriggered: dialog.showInChatRequested(itemMenu.item.chatId, itemMenu.item.msgId)
+            onTriggered: dialog.showInChatRequested(itemMenu.it.chatId, itemMenu.it.msgId)
         }
         NMenuItem {
-            text: !!itemMenu.item && itemMenu.item.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
+            text: itemMenu.it.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
             onTriggered: {
-                const id = itemMenu.item.msgId
+                const id = itemMenu.it.msgId
                 dialog.close()
                 Backend.requestForward(id)
             }
         }
         NMenuItem {
             text: qsTr("Save file as…")
-            onTriggered: dialog.saveRequested(itemMenu.item.msgId, itemMenu.item.fileName)
+            onTriggered: dialog.saveRequested(itemMenu.it.msgId, itemMenu.it.fileName)
         }
         MenuSeparator {}
         NMenuItem {
             text: qsTr("Delete for me")
             destructive: true
-            onTriggered: dialog.deleteRequested(itemMenu.item.msgId)
+            onTriggered: dialog.deleteRequested(itemMenu.it.msgId)
         }
     }
 }

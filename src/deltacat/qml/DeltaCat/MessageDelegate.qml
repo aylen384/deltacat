@@ -2,8 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Optional parts are created through Loaders, so a plain text message stays cheap to
-// instantiate while scrolling.
+// Optional parts are loaded on demand, so plain text messages stay cheap while scrolling.
 Item {
     id: root
 
@@ -61,14 +60,14 @@ Item {
     readonly property bool isCall: viewType === "Call"
     readonly property bool isImage: (viewType === "Image" || viewType === "Gif" || viewType === "Sticker") && file !== ""
     readonly property bool isWebxdc: viewType === "Webxdc" && file !== ""
-    // A video with a thumbnail is shown like an image (without one, as a file).
+    // Without a thumbnail, a video is shown as a file.
     readonly property bool isVideoThumb: viewType === "Video" && file !== "" && thumbnail !== ""
     readonly property bool isAudio: (viewType === "Audio" || viewType === "Voice") && file !== ""
-    // A shared contact core could read; other vCards are shown as files.
+    // vCards core couldn't read are shown as files.
     readonly property bool isVcard: viewType === "Vcard" && file !== "" && vcardAddr !== ""
     readonly property bool isFile: !isImage && !isVideoThumb && !isCall && !isWebxdc && !isAudio && !isVcard && file !== ""
     readonly property int contentX: 16 + Theme.avatarSize + 12
-    // Room for the time and delivery state (and the pin needle) on the right.
+    // Room for time, delivery state and pin on the right.
     readonly property int metaWidth: pinned ? 96 : 76
     // Real contacts (and yourself) have info; core's special contacts don't.
     readonly property bool senderHasInfo: senderId === 1 || senderId > 9
@@ -86,28 +85,64 @@ Item {
             Qt.callLater(Backend.loadOlder)
     }
 
+    // Loader that takes no space while inactive.
+    component Part: Loader {
+        visible: active
+    }
+
+    // Rounded box of files, audio, apps, contacts and calls.
+    component Card: Rectangle {
+        id: card
+
+        property bool clickable: true
+        property bool hoverable: clickable
+        readonly property alias hovered: cardHover.hovered
+        default property alias content: cardRow.data
+
+        signal clicked
+
+        implicitHeight: 56
+        radius: 4
+        color: hovered && hoverable ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+
+        RowLayout {
+            id: cardRow
+            anchors.fill: parent
+            anchors.margins: 8
+            spacing: 10
+        }
+
+        HoverHandler {
+            id: cardHover
+            enabled: card.hoverable
+            cursorShape: card.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+        }
+
+        TapHandler {
+            enabled: card.hoverable
+            onTapped: if (card.clickable) card.clicked()
+        }
+    }
+
     Column {
         id: column
         width: parent.width
 
-        Loader {
+        Part {
             width: parent.width
             active: root.daySeparator !== ""
-            visible: active
             sourceComponent: daySeparatorComponent
         }
 
-        Loader {
+        Part {
             width: parent.width
             active: root.isInfo
-            visible: active
             sourceComponent: infoComponent
         }
 
-        Loader {
+        Part {
             width: parent.width
             active: !root.isInfo
-            visible: active
             sourceComponent: messageComponent
         }
     }
@@ -144,6 +179,7 @@ Item {
         Item {
             id: infoItem
 
+            // Posted by an app: opens it there; about pinning: shows the (un)pinned message.
             readonly property bool clickable: (root.webxdcInfo && Backend.webxdc.available) || root.pinTargetId > 0
 
             height: infoText.implicitHeight + 14
@@ -160,8 +196,6 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
 
-                // Posted by an app: opens it (at the place the message refers to).
-                // About pinning: shows the (un)pinned message.
                 HoverHandler {
                     id: infoHover
                     enabled: infoItem.clickable
@@ -170,12 +204,7 @@ Item {
 
                 TapHandler {
                     enabled: infoItem.clickable
-                    onTapped: {
-                        if (root.pinTargetId > 0)
-                            root.timeline.scrollToMessage(root.pinTargetId)
-                        else
-                            Backend.webxdc.openInfo(root.msgId)
-                    }
+                    onTapped: root.pinTargetId > 0 ? root.timeline.scrollToMessage(root.pinTargetId) : Backend.webxdc.openInfo(root.msgId)
                 }
             }
         }
@@ -238,16 +267,15 @@ Item {
                 width: row.width - root.contentX - root.metaWidth
                 spacing: 4
 
-                Loader {
+                Part {
                     Layout.fillWidth: true
                     active: root.showHeader
-                    visible: active
                     sourceComponent: Item {
                         implicitHeight: senderText.implicitHeight
 
                         Text {
                             id: senderText
-                            // Only the name itself is clickable, not the rest of the line.
+                            // Only the name itself is clickable.
                             width: Math.min(implicitWidth, parent.width)
                             text: root.senderName
                             color: root.senderColor
@@ -270,9 +298,8 @@ Item {
                     }
                 }
 
-                Loader {
+                Part {
                     active: root.forwarded
-                    visible: active
                     sourceComponent: Text {
                         text: qsTr("Forwarded")
                         color: Theme.buttonText
@@ -281,19 +308,17 @@ Item {
                     }
                 }
 
-                Loader {
+                Part {
                     Layout.fillWidth: true
                     Layout.maximumWidth: 520
                     active: root.quoteText !== "" || root.quoteSender !== ""
-                    visible: active
                     sourceComponent: quoteComponent
                 }
 
-                Loader {
-                    id: media
-
-                    readonly property real maxW: Math.min(content.width, root.viewType === "Sticker" ? 160 : 400)
-                    readonly property real maxH: root.viewType === "Sticker" ? 160 : 320
+                Part {
+                    readonly property bool sticker: root.viewType === "Sticker"
+                    readonly property real maxW: Math.min(content.width, sticker ? 160 : 400)
+                    readonly property real maxH: sticker ? 160 : 320
                     readonly property real w0: root.imgWidth > 0 ? root.imgWidth : 240
                     readonly property real h0: root.imgHeight > 0 ? root.imgHeight : 180
                     readonly property real fit: Math.min(1, maxW / w0, maxH / h0)
@@ -301,48 +326,19 @@ Item {
                     Layout.preferredWidth: Math.round(w0 * fit)
                     Layout.preferredHeight: Math.round(h0 * fit)
                     active: root.isImage || root.isVideoThumb
-                    visible: active
-                    sourceComponent: root.isVideoThumb ? videoComponent : root.viewType === "Gif" ? gifComponent : imageComponent
+                    sourceComponent: root.viewType === "Gif" ? gifComponent : imageComponent
                 }
 
-                Loader {
-                    Layout.preferredWidth: Math.min(content.width, 340)
-                    active: root.isFile
-                    visible: active
-                    sourceComponent: fileComponent
+                Part {
+                    readonly property Component card: root.isFile ? fileComponent : root.isAudio ? audioComponent : root.isWebxdc ? webxdcComponent : root.isVcard ? vcardComponent : root.isCall ? callComponent : null
+
+                    Layout.preferredWidth: Math.min(content.width, root.isCall ? 260 : 340)
+                    active: card !== null
+                    sourceComponent: card
                 }
 
-                Loader {
-                    Layout.preferredWidth: Math.min(content.width, 340)
-                    active: root.isAudio
-                    visible: active
-                    sourceComponent: audioComponent
-                }
-
-                Loader {
-                    Layout.preferredWidth: Math.min(content.width, 340)
-                    active: root.isWebxdc
-                    visible: active
-                    sourceComponent: webxdcComponent
-                }
-
-                Loader {
-                    Layout.preferredWidth: Math.min(content.width, 340)
-                    active: root.isVcard
-                    visible: active
-                    sourceComponent: vcardComponent
-                }
-
-                Loader {
-                    Layout.preferredWidth: Math.min(content.width, 260)
-                    active: root.isCall
-                    visible: active
-                    sourceComponent: callComponent
-                }
-
-                Loader {
+                Part {
                     active: root.downloadAvailable
-                    visible: active
                     sourceComponent: NButton {
                         primary: false
                         text: qsTr("Download message")
@@ -363,7 +359,7 @@ Item {
                     selectionColor: Theme.highlight
                     selectedTextColor: Theme.highlightedText
                     font.pointSize: Theme.fs(root.emojiOnly ? 40 : 14)
-                    // Delta Chat links are opened here, everything else (incl. mailto:) outside.
+                    // Delta Chat links open here, others (incl. mailto:) outside.
                     onLinkActivated: link => Backend.isDeltaChatLink(link) ? Backend.openUrl(link) : Qt.openUrlExternally(link)
 
                     HoverHandler {
@@ -371,17 +367,15 @@ Item {
                     }
                 }
 
-                Loader {
+                Part {
                     Layout.fillWidth: true
                     Layout.topMargin: 2
                     active: root.reactions.length > 0
-                    visible: active
                     sourceComponent: reactionsComponent
                 }
             }
 
-            // Timestamp and delivery state on the right. The row is one text line
-            // high (the first line: sender name or message text) and both items are centered in it.
+            // Time and delivery state, centered in the first text line.
             Row {
                 anchors.right: parent.right
                 anchors.rightMargin: 14
@@ -416,15 +410,14 @@ Item {
                 }
 
                 Icon {
-                    // Sized to the time's line height, centered on the digits (the line box
-                    // also holds descender space, which digits don't use).
+                    // Centered on the digits, which don't use the line's descender space.
                     readonly property real digitHeight: timeMetrics.tightBoundingRect("0").height
                     width: Math.round(timeLabel.implicitHeight)
                     height: width
                     anchors.verticalCenter: timeLabel.verticalCenter
                     anchors.verticalCenterOffset: Math.round(timeMetrics.ascent - digitHeight / 2 - timeLabel.implicitHeight / 2)
                     opacity: root.deliveryState !== "" ? 1 : 0
-                    iconName: root.deliveryState === "read" ? "checkAll" : root.deliveryState === "delivered" ? "check" : root.deliveryState === "failed" ? "error" : root.deliveryState === "pending" ? "clock" : ""
+                    iconName: ({ read: "checkAll", delivered: "check", failed: "error", pending: "clock" })[root.deliveryState] || ""
                     color: root.deliveryState === "failed" ? Theme.red : root.deliveryState === "read" ? Theme.highlight : Theme.buttonText
                 }
 
@@ -440,24 +433,13 @@ Item {
                 ToolTip.visible: metaHover.hovered
                 ToolTip.delay: 400
                 ToolTip.text: {
-                    const lines = [root.fullTime]
-                    switch (root.deliveryState) {
-                    case "failed":
-                        lines.push(qsTr("Failed to send: %1").arg(root.error))
-                        break
-                    case "read":
-                        lines.push(qsTr("Read"))
-                        break
-                    case "delivered":
-                        lines.push(qsTr("Delivered"))
-                        break
-                    case "pending":
-                        lines.push(qsTr("Sending…"))
-                        break
-                    }
-                    if (root.pinned)
-                        lines.push(qsTr("Pinned"))
-                    return lines.join("\n")
+                    const state = {
+                        failed: qsTr("Failed to send: %1").arg(root.error),
+                        read: qsTr("Read"),
+                        delivered: qsTr("Delivered"),
+                        pending: qsTr("Sending…")
+                    }[root.deliveryState]
+                    return [root.fullTime, state, root.pinned ? qsTr("Pinned") : ""].filter(t => !!t).join("\n")
                 }
             }
 
@@ -524,17 +506,28 @@ Item {
         }
     }
 
+    // Images, and video thumbnails with a play button.
     Component {
         id: imageComponent
 
         Image {
-            source: root.file
+            source: root.isVideoThumb ? root.thumbnail : root.file
             asynchronous: true
             fillMode: Image.PreserveAspectFit
             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
 
+            CircleIcon {
+                anchors.centerIn: parent
+                visible: root.isVideoThumb
+                size: 52
+                iconSize: 32
+                iconName: "play"
+                color: Qt.rgba(0, 0, 0, imageHover.hovered ? 0.7 : 0.5)
+            }
+
             HoverHandler {
+                id: imageHover
                 cursorShape: Qt.PointingHandCursor
             }
 
@@ -563,112 +556,20 @@ Item {
     }
 
     Component {
-        id: videoComponent
-
-        Image {
-            source: root.thumbnail
-            asynchronous: true
-            fillMode: Image.PreserveAspectFit
-            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-
-            Rectangle {
-                anchors.centerIn: parent
-                width: 52
-                height: 52
-                radius: 26
-                color: Qt.rgba(0, 0, 0, videoHover.hovered ? 0.7 : 0.5)
-
-                Icon {
-                    anchors.centerIn: parent
-                    width: 32
-                    height: 32
-                    color: "white"
-                    iconName: "play"
-                }
-            }
-
-            HoverHandler {
-                id: videoHover
-                cursorShape: Qt.PointingHandCursor
-            }
-
-            TapHandler {
-                onTapped: root.timeline.openImage(root.file, undefined, root.msgId)
-            }
-        }
-    }
-
-    Component {
         id: fileComponent
 
-        Rectangle {
-            implicitHeight: 56
-            radius: 4
-            color: fileHover.hovered ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+        Card {
+            // Videos play in the viewer (with the chat's other images and videos).
+            onClicked: root.viewType === "Video" ? root.timeline.openImage(root.file, undefined, root.msgId) : Qt.openUrlExternally(root.file)
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 8
-                spacing: 10
-
-                Rectangle {
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
-                    radius: 20
-                    color: Theme.highlight
-
-                    Icon {
-                        anchors.centerIn: parent
-                        width: 22
-                        height: 22
-                        color: "white"
-                        iconName: {
-                            switch (root.viewType) {
-                            case "Audio":
-                            case "Voice":
-                                return "audio"
-                            case "Video":
-                                return "play"
-                            case "Webxdc":
-                                return "apps"
-                            case "Vcard":
-                                return "person"
-                            default:
-                                return "file"
-                            }
-                        }
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.fileName
-                        color: Theme.text
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideMiddle
-                    }
-
-                    Text {
-                        text: root.fileSize
-                        color: Theme.buttonText
-                        font.pointSize: Theme.fs(12)
-                    }
-                }
+            CircleIcon {
+                iconName: ({ Audio: "audio", Voice: "audio", Video: "play", Webxdc: "apps", Vcard: "person" })[root.viewType] || "file"
             }
 
-            HoverHandler {
-                id: fileHover
-                cursorShape: Qt.PointingHandCursor
-            }
-
-            TapHandler {
-                // Videos play in the viewer (with the chat's other images and videos).
-                onTapped: root.viewType === "Video" ? root.timeline.openImage(root.file, undefined, root.msgId) : Qt.openUrlExternally(root.file)
+            CardLabel {
+                title: root.fileName
+                titleElide: Text.ElideMiddle
+                subtitle: root.fileSize
             }
         }
     }
@@ -676,7 +577,7 @@ Item {
     Component {
         id: audioComponent
 
-        Rectangle {
+        Card {
             id: audioCard
 
             // The timeline's player, while it has this message.
@@ -687,91 +588,68 @@ Item {
             readonly property bool failed: !!player && player.failed
 
             function time(ms, round) {
-                const s = round ? Math.round(Math.max(0, ms) / 1000) : Math.floor(Math.max(0, ms) / 1000)
-                const m = Math.floor(s / 60)
-                return m + ":" + (s % 60 < 10 ? "0" : "") + s % 60
+                const s = (round ? Math.round : Math.floor)(Math.max(0, ms) / 1000)
+                return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + s % 60
             }
 
-            implicitHeight: 56
-            radius: 4
-            color: Theme.alternateBase
+            clickable: false
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 8
-                spacing: 10
+            CircleIcon {
+                iconName: audioCard.playing ? "pause" : "play"
+                color: playHover.hovered ? Qt.lighter(Theme.highlight, 1.15) : Theme.highlight
 
-                Rectangle {
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
-                    radius: 20
-                    color: playHover.hovered ? Qt.lighter(Theme.highlight, 1.15) : Theme.highlight
-
-                    Icon {
-                        anchors.centerIn: parent
-                        width: 22
-                        height: 22
-                        color: "white"
-                        iconName: audioCard.playing ? "pause" : "play"
-                    }
-
-                    HoverHandler {
-                        id: playHover
-                        cursorShape: Qt.PointingHandCursor
-                    }
-
-                    TapHandler {
-                        onTapped: root.timeline.toggleAudio(root.msgId, root.file)
-                    }
+                HoverHandler {
+                    id: playHover
+                    cursorShape: Qt.PointingHandCursor
                 }
 
-                ColumnLayout {
+                TapHandler {
+                    onTapped: root.timeline.toggleAudio(root.msgId, root.file)
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 0
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: root.viewType === "Voice" ? qsTr("Voice message") : root.fileName
-                            color: Theme.text
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideMiddle
-                        }
-
-                        Text {
-                            text: {
-                                // While playing (or paused part way): where it is; otherwise the length.
-                                if (audioCard.player && (audioCard.playing || audioCard.position > 0))
-                                    return audioCard.time(audioCard.position)
-                                return audioCard.length > 0 ? audioCard.time(audioCard.length, true) : ""
-                            }
-                            color: Theme.buttonText
-                            font.pointSize: Theme.fs(12)
-                            font.features: { "tnum": 1 }
-                        }
-                    }
-
-                    SeekBar {
-                        Layout.fillWidth: true
-                        visible: !audioCard.failed
-                        from: 0
-                        to: Math.max(1, audioCard.length)
-                        value: audioCard.position
-                        enabled: audioCard.length > 0
-                        onMoved: root.timeline.seekAudio(root.msgId, root.file, value)
-                    }
+                    spacing: 8
 
                     Text {
                         Layout.fillWidth: true
-                        visible: audioCard.failed
-                        text: audioCard.failed ? qsTr("Can't be played here (%1)").arg(audioCard.player.errorString || qsTr("unknown format")) : ""
-                        color: Theme.red
-                        font.pointSize: Theme.fs(12)
-                        elide: Text.ElideRight
+                        text: root.viewType === "Voice" ? qsTr("Voice message") : root.fileName
+                        color: Theme.text
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
                     }
+
+                    Text {
+                        // Where it is while playing (or paused part way), else the length.
+                        text: audioCard.player && (audioCard.playing || audioCard.position > 0) ? audioCard.time(audioCard.position)
+                            : audioCard.length > 0 ? audioCard.time(audioCard.length, true) : ""
+                        color: Theme.buttonText
+                        font.pointSize: Theme.fs(12)
+                        font.features: { "tnum": 1 }
+                    }
+                }
+
+                SeekBar {
+                    Layout.fillWidth: true
+                    visible: !audioCard.failed
+                    to: Math.max(1, audioCard.length)
+                    value: audioCard.position
+                    enabled: audioCard.length > 0
+                    onMoved: root.timeline.seekAudio(root.msgId, root.file, value)
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: audioCard.failed
+                    text: audioCard.failed ? qsTr("Can't be played here (%1)").arg(audioCard.player.errorString || qsTr("unknown format")) : ""
+                    color: Theme.red
+                    font.pointSize: Theme.fs(12)
+                    elide: Text.ElideRight
                 }
             }
         }
@@ -780,78 +658,29 @@ Item {
     Component {
         id: webxdcComponent
 
-        Rectangle {
+        Card {
             implicitHeight: 64
-            radius: 4
-            color: appHover.hovered ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+            clickable: Backend.webxdc.available
+            hoverable: true
+            onClicked: Backend.webxdc.open(root.msgId)
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 8
-                spacing: 10
-
-                Image {
-                    Layout.preferredWidth: 48
-                    Layout.preferredHeight: 48
-                    visible: root.webxdcIcon !== ""
-                    source: root.webxdcIcon
-                    sourceSize: Qt.size(96, 96)
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                }
-
-                Rectangle {
-                    Layout.preferredWidth: 48
-                    Layout.preferredHeight: 48
-                    visible: root.webxdcIcon === ""
-                    radius: 8
-                    color: Theme.highlight
-
-                    Icon {
-                        anchors.centerIn: parent
-                        width: 26
-                        height: 26
-                        color: "white"
-                        iconName: "apps"
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.webxdcName
-                        color: Theme.text
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: text !== ""
-                        text: root.webxdcSummary
-                        color: Theme.buttonText
-                        font.pointSize: Theme.fs(12)
-                        elide: Text.ElideRight
-                    }
-                }
-
-                NButton {
-                    visible: Backend.webxdc.available
-                    text: qsTr("Start")
-                    onClicked: Backend.webxdc.open(root.msgId)
-                }
+            MediaIcon {
+                size: 48
+                radius: 8
+                iconSize: 26
+                iconName: "apps"
+                source: root.webxdcIcon
             }
 
-            HoverHandler {
-                id: appHover
-                cursorShape: Backend.webxdc.available ? Qt.PointingHandCursor : Qt.ArrowCursor
+            CardLabel {
+                title: root.webxdcName
+                subtitle: root.webxdcSummary
             }
 
-            TapHandler {
-                onTapped: if (Backend.webxdc.available) Backend.webxdc.open(root.msgId)
+            NButton {
+                visible: Backend.webxdc.available
+                text: qsTr("Start")
+                onClicked: Backend.webxdc.open(root.msgId)
             }
         }
     }
@@ -859,40 +688,20 @@ Item {
     Component {
         id: vcardComponent
 
-        Rectangle {
+        Card {
             implicitHeight: 64
-            radius: 4
-            color: vcardHover.hovered ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+            onClicked: root.timeline.startVcardChat(root.msgId, root.vcardName)
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 8
-                spacing: 10
-
-                Avatar {
-                    Layout.preferredWidth: 48
-                    Layout.preferredHeight: 48
-                    url: root.vcardAvatar
-                    name: root.vcardName
-                    avatarColor: root.vcardColor
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.vcardName
-                    color: Theme.text
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
+            Avatar {
+                Layout.preferredWidth: 48
+                Layout.preferredHeight: 48
+                url: root.vcardAvatar
+                name: root.vcardName
+                avatarColor: root.vcardColor
             }
 
-            HoverHandler {
-                id: vcardHover
-                cursorShape: Qt.PointingHandCursor
-            }
-
-            TapHandler {
-                onTapped: root.timeline.startVcardChat(root.msgId, root.vcardName)
+            CardLabel {
+                title: root.vcardName
             }
         }
     }
@@ -900,105 +709,42 @@ Item {
     Component {
         id: callComponent
 
-        Rectangle {
+        Card {
             id: callCard
 
             readonly property bool failed: root.callState === "missed" || root.callState === "declined" || root.callState === "canceled"
             readonly property bool ringingIncoming: !root.outgoing && root.callState === "alerting"
             readonly property bool canCallBack: Backend.calls.available && !Backend.calls.active
                                                && !!Backend.chatInfo.contactId && !!Backend.chatInfo.canSend
-            readonly property bool clickable: ringingIncoming ? Backend.calls.available && !Backend.calls.active : canCallBack
 
-            implicitHeight: 56
-            radius: 4
-            color: callHover.hovered && clickable ? Qt.lighter(Theme.alternateBase, 1.1) : Theme.alternateBase
+            clickable: ringingIncoming ? Backend.calls.available && !Backend.calls.active : canCallBack
+            onClicked: ringingIncoming ? Backend.calls.answerMessage(root.msgId) : Backend.calls.startCall(root.callVideo)
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 8
-                spacing: 10
-
-                Rectangle {
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
-                    radius: 20
-                    color: callCard.failed ? Theme.red : Theme.highlight
-
-                    Icon {
-                        anchors.centerIn: parent
-                        width: 22
-                        height: 22
-                        color: "white"
-                        iconName: root.callState === "missed" ? "callMissed" : root.callVideo ? "video" : "call"
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: {
-                            switch (root.callState) {
-                            case "missed":
-                                return qsTr("Missed call")
-                            case "declined":
-                                return qsTr("Declined call")
-                            case "canceled":
-                                return qsTr("Canceled call")
-                            default:
-                                return root.callVideo ? qsTr("Video call") : qsTr("Audio call")
-                            }
-                        }
-                        color: Theme.text
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: text !== ""
-                        text: {
-                            switch (root.callState) {
-                            case "completed": {
-                                const mins = Math.floor(root.callDuration / 60)
-                                if (mins < 1)
-                                    return qsTr("Less than 1 minute")
-                                return mins === 1 ? qsTr("1 minute") : qsTr("%1 minutes").arg(mins)
-                            }
-                            case "alerting":
-                                return root.outgoing ? qsTr("Ringing…") : qsTr("Incoming call")
-                            case "active":
-                                return qsTr("Ongoing call")
-                            default:
-                                return ""
-                            }
-                        }
-                        color: Theme.buttonText
-                        font.pointSize: Theme.fs(12)
-                        elide: Text.ElideRight
-                    }
-                }
-            }
-
-            HoverHandler {
-                id: callHover
-                cursorShape: callCard.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-            }
-
-            ToolTip.visible: callHover.hovered && callCard.clickable
+            ToolTip.visible: hovered && clickable
             ToolTip.delay: 400
-            ToolTip.text: callCard.ringingIncoming ? qsTr("Answer") : qsTr("Call back")
+            ToolTip.text: ringingIncoming ? qsTr("Answer") : qsTr("Call back")
 
-            TapHandler {
-                onTapped: {
-                    if (!callCard.clickable)
-                        return
-                    if (callCard.ringingIncoming)
-                        Backend.calls.answerMessage(root.msgId)
-                    else
-                        Backend.calls.startCall(root.callVideo)
+            CircleIcon {
+                color: callCard.failed ? Theme.red : Theme.highlight
+                iconName: root.callState === "missed" ? "callMissed" : root.callVideo ? "video" : "call"
+            }
+
+            CardLabel {
+                title: ({ missed: qsTr("Missed call"), declined: qsTr("Declined call"), canceled: qsTr("Canceled call") })[root.callState]
+                       || (root.callVideo ? qsTr("Video call") : qsTr("Audio call"))
+                subtitle: {
+                    switch (root.callState) {
+                    case "completed": {
+                        const mins = Math.floor(root.callDuration / 60)
+                        return mins < 1 ? qsTr("Less than 1 minute") : mins === 1 ? qsTr("1 minute") : qsTr("%1 minutes").arg(mins)
+                    }
+                    case "alerting":
+                        return root.outgoing ? qsTr("Ringing…") : qsTr("Incoming call")
+                    case "active":
+                        return qsTr("Ongoing call")
+                    default:
+                        return ""
+                    }
                 }
             }
         }

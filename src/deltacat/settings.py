@@ -1,21 +1,18 @@
-"""Settings for the current profile, exposed to QML as `Backend.settings`.
-
-Covers: profile, chats & media options, relays (transports), connectivity, storage,
-backups and adding a second device.
-"""
+"""Settings for the current profile (QML: `Backend.settings`): profile, chats & media,
+relays (transports), connectivity, storage, backups and adding a second device."""
 
 import base64
 import html
 import logging
 import os
 import re
-import threading
 
 from PySide6.QtCore import Property, QBuffer, QIODevice, QObject, QRectF, QSettings, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor
 
+from . import sounds
 from .qrimage import qr_image_url
-from .util import error_text, human_size, local_path
+from .util import antialiased_painter, error_text, human_size, local_path, run_async, transparent_image
 
 DOT_COLORS = {"red": "#f33b2d", "green": "#34c759", "yellow": "#fdc625", "grey": "#808080"}
 # Webxdc app store, as in the Android app (Prefs.DEFAULT_WEBXDC_STORE_URL).
@@ -23,14 +20,11 @@ DEFAULT_WEBXDC_STORE_URL = "https://webxdc.org/apps/"
 
 
 def bar_image(percent, fill, track, width=260, height=8, scale=2):
-    """Rounded progress bar (quota) as an inline PNG for rich text. Inline, because Qt's
-    rich text loads images from an image provider in a way that warns ("QQuickPixmap:
-    connectFinished() called when not loading"). Drawn at `scale` for HiDPI screens."""
+    """Rounded progress bar (quota) as an inline PNG for rich text, drawn at `scale` for
+    HiDPI. (Image providers in rich text warn "connectFinished() called when not loading".)"""
     w, h = width * scale, height * scale
-    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
-    img.fill(Qt.GlobalColor.transparent)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    img = transparent_image(w, h)
+    p = antialiased_painter(img)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(track))
     p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
@@ -47,15 +41,10 @@ def bar_image(percent, fill, track, width=260, height=8, scale=2):
 
 
 def qt_connectivity_html(src, text_color, track_color):
-    """Rewrite core's connectivity HTML into what Qt's rich text engine can render.
-
-    Qt ignores most of the page's CSS (inline-block dots, div widths, border-radius),
-    so dots become colored "●" and quota bars become images.
-    """
-    body = src
+    """Core's connectivity HTML for Qt's rich text, which ignores most of its CSS: dots
+    become colored "●" and quota bars images."""
     m = re.search(r"<body>(.*)</body>", src, re.S)
-    if m:
-        body = m.group(1)
+    body = m.group(1) if m else src
 
     def dot(m):
         classes = m.group(1).split()
@@ -77,7 +66,7 @@ def qt_connectivity_html(src, text_color, track_color):
     )
     # A line break right before a nested list would show up as an empty line.
     body = re.sub(r"<br\s*/?>\s*(?=<ul)", "", body)
-    # Quota entries: some space below each bar.
+    # Space below each quota bar.
     body = re.sub(
         r'<ul class="quota-list">(.*?)</ul>',
         lambda m: '<div style="margin-left:14px; margin-top:4px">'
@@ -86,7 +75,7 @@ def qt_connectivity_html(src, text_color, track_color):
         body,
         flags=re.S,
     )
-    # Lists without bullets: Qt always draws them for <li>.
+    # No bullets: Qt always draws them for <li>.
     body = re.sub(r"<ul[^>]*>", '<div style="margin-left:14px">', body)
     body = body.replace("</ul>", "</div>")
     body = re.sub(r'<li class="transport">', '<div style="margin-bottom:12px">', body)
@@ -130,15 +119,7 @@ class Settings(QObject):
         return self._backend._acc
 
     def _async(self, fn, on_done=None, on_error=None):
-        def run():
-            try:
-                res = fn()
-            except Exception as e:
-                self.asyncDone.emit(on_error, e)
-            else:
-                self.asyncDone.emit(on_done, res)
-
-        threading.Thread(target=run, daemon=True).start()
+        run_async(self.asyncDone, fn, on_done, on_error)
 
     # ------------------------------------------------------------------ loading
 
@@ -228,17 +209,12 @@ class Settings(QObject):
                 "report": self._rpc.get_storage_usage_report_string(acc),
             }
 
-        def done(res):
-            self._storage = res
+        def show(storage):
+            self._storage = storage
             self.storageChanged.emit()
 
-        def failed(e):
-            self._storage = {"size": "", "report": error_text(e)}
-            self.storageChanged.emit()
-
-        self._storage = {"size": "", "report": "Calculating…"}
-        self.storageChanged.emit()
-        self._async(load, done, failed)
+        show({"size": "", "report": "Calculating…"})
+        self._async(load, show, lambda e: show({"size": "", "report": error_text(e)}))
 
     def on_event(self, kind, ev):
         """Core events for the current profile, forwarded by Backend."""
@@ -324,39 +300,31 @@ class Settings(QObject):
         self._backend._load_self()
         self._backend._load_accounts()
 
-    def _get_notifications(self):
-        return self._qsettings.value("notifications/enabled", True, type=bool)
+    def _flag(self, key):
+        return self._qsettings.value(key, True, type=bool)
 
-    notificationsEnabled = Property(bool, _get_notifications, notify=changed)
+    def _set_flag(self, key, on):
+        self._qsettings.setValue(key, on)
+        self.reload()
 
-    def _get_mentions(self):
-        return self._qsettings.value("notifications/mentions", True, type=bool)
-
+    notificationsEnabled = Property(bool, lambda s: s._flag("notifications/enabled"), notify=changed)
     # Replies and reactions to your messages (and app notifications) in muted groups.
-    mentionNotifications = Property(bool, _get_mentions, notify=changed)
-
-    def _sound(self, key):
-        return self._qsettings.value(f"sounds/{key}", True, type=bool)
-
-    messageSound = Property(bool, lambda s: s._sound("message"), notify=changed)
-    incomingCallSound = Property(bool, lambda s: s._sound("incomingCall"), notify=changed)
-    outgoingCallSound = Property(bool, lambda s: s._sound("outgoingCall"), notify=changed)
+    mentionNotifications = Property(bool, lambda s: s._flag("notifications/mentions"), notify=changed)
+    messageSound = Property(bool, lambda s: s._flag("sounds/message"), notify=changed)
+    incomingCallSound = Property(bool, lambda s: s._flag("sounds/incomingCall"), notify=changed)
+    outgoingCallSound = Property(bool, lambda s: s._flag("sounds/outgoingCall"), notify=changed)
 
     @Slot(str, bool)
     def setSound(self, key, on):
         """key: "message", "incomingCall" or "outgoingCall"."""
-        self._qsettings.setValue(f"sounds/{key}", on)
         if not on and key != "message":
-            from . import sounds
-
             sounds.stop_ring()
-        self.reload()
+        self._set_flag(f"sounds/{key}", on)
 
-    def _get_store_url(self):
-        return self._qsettings.value("webxdc/storeUrl", "", type=str) or DEFAULT_WEBXDC_STORE_URL
-
-    # Where "Add an app" finds apps; the same default as the Android app.
-    webxdcStoreUrl = Property(str, _get_store_url, notify=changed)
+    # Where "Add an app" finds apps.
+    webxdcStoreUrl = Property(
+        str, lambda s: s._qsettings.value("webxdc/storeUrl", "", type=str) or DEFAULT_WEBXDC_STORE_URL, notify=changed
+    )
     defaultWebxdcStoreUrl = Property(str, lambda s: DEFAULT_WEBXDC_STORE_URL, constant=True)
 
     @Slot(str)
@@ -372,13 +340,11 @@ class Settings(QObject):
 
     @Slot(bool)
     def setNotificationsEnabled(self, on):
-        self._qsettings.setValue("notifications/enabled", on)
-        self.reload()
+        self._set_flag("notifications/enabled", on)
 
     @Slot(bool)
     def setMentionNotifications(self, on):
-        self._qsettings.setValue("notifications/mentions", on)
-        self.reload()
+        self._set_flag("notifications/mentions", on)
 
     # ------------------------------------------------------------------ relays
 
@@ -388,16 +354,7 @@ class Settings(QObject):
         if not link:
             return
         acc = self._acc
-        self._set_job(kind="relay", busy=True, progress=0, status="Adding relay…", error="")
-
-        def done(_):
-            self._set_job(busy=False, status="Relay added.")
-            self.reloadTransports()
-
-        def failed(e):
-            self._set_job(busy=False, status="", error=error_text(e))
-
-        self._async(lambda: self._rpc.add_transport_from_qr(acc, link), done, failed)
+        self._relay_job(lambda: self._rpc.add_transport_from_qr(acc, link), "Adding relay…", "Relay added.")
 
     @Slot("QVariantMap")
     def addRelayWithParams(self, params):
@@ -414,6 +371,9 @@ class Settings(QObject):
 
         acc = self._acc
         params = clean_login_params(params)
+        self._relay_job(lambda: self._rpc.add_or_update_transport(acc, params), busy_text, done_text)
+
+    def _relay_job(self, fn, busy_text, done_text):
         self._set_job(kind="relay", busy=True, progress=0, status=busy_text, error="")
 
         def done(_):
@@ -423,7 +383,7 @@ class Settings(QObject):
         def failed(e):
             self._set_job(busy=False, status="", error=error_text(e))
 
-        self._async(lambda: self._rpc.add_or_update_transport(acc, params), done, failed)
+        self._async(fn, done, failed)
 
     @Slot(str)
     def deleteRelay(self, addr):
@@ -433,13 +393,16 @@ class Settings(QObject):
             self._backend.notice.emit(error_text(e))
         self.reloadTransports()
 
+    def _stop_process(self):
+        try:
+            self._rpc.stop_ongoing_process(self._acc)
+        except Exception:
+            logging.exception("stop_ongoing_process failed")
+
     @Slot()
     def cancelJob(self):
         if self._job.get("busy"):
-            try:
-                self._rpc.stop_ongoing_process(self._acc)
-            except Exception:
-                logging.exception("stop_ongoing_process failed")
+            self._stop_process()
 
     @Slot()
     def clearJob(self):
@@ -475,7 +438,7 @@ class Settings(QObject):
         self._async(run, done, failed)
 
     def _restart_io(self, acc):
-        """Restart I/O after a backup or transfer (which stop it); errors only go to the log."""
+        """Restart I/O after a backup or transfer (which stop it)."""
         if not self._rpc:
             return
         try:
@@ -532,7 +495,4 @@ class Settings(QObject):
     @Slot()
     def cancelSecondDevice(self):
         if self._second.get("busy"):
-            try:
-                self._rpc.stop_ongoing_process(self._acc)
-            except Exception:
-                logging.exception("stop_ongoing_process failed")
+            self._stop_process()

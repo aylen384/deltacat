@@ -1,12 +1,11 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import QtMultimedia
 import DeltaCat.Native
 
 // Like the Android app's QR screen: show your own invite code, or scan / paste one.
 // Also shows group invites (without the tabs).
-Popup {
+ModalDialog {
     id: dialog
 
     property int tab: 0
@@ -24,34 +23,31 @@ Popup {
 
     readonly property bool canScan: scanner.available && scanner.cameraAllowed && devices.videoInputs.length > 0
 
-    function show(t) {
-        linkMode = false
-        shownInvite = null
-        if (groupInvite)
+    function present(t, link, info) {
+        linkMode = link
+        shownInvite = info
+        if (info)
+            invite = info
+        else if (groupInvite)
             invite = ({})
-        tab = t || 0
+        tab = t
         open()
+    }
+
+    function show(t) {
+        present(t || 0, false, null)
     }
 
     // An invite from Backend.inviteRequested: yours (with the tabs) or a group's.
     function showInvite(info) {
-        linkMode = false
         pickOnly = false
-        shownInvite = info
-        invite = info
-        tab = 0
-        open()
+        present(0, false, info)
     }
 
     // Show what a link does and offer the action (like after scanning it).
     function openLink(text) {
-        linkMode = true
-        shownInvite = null
-        if (groupInvite)
-            invite = ({})
         pickOnly = false
-        tab = 1
-        open()
+        present(1, true, null)
         handle(text)
     }
 
@@ -71,30 +67,22 @@ Popup {
     }
 
     function apply() {
-        const info = result
-        if (info.kind === "url") {
-            Qt.openUrlExternally(info.text)
+        if (result.kind === "url") {
+            Qt.openUrlExternally(result.text)
             close()
             return
         }
-        const err = Backend.applyQr(info.data)
+        const err = Backend.applyQr(result.data)
         if (err)
             error = err
         else
             close()
     }
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(440, parent.width - 32)
     // Tall for the camera view, compact for the confirmation step and group invites.
-    height: result !== null || groupInvite ? Math.min(implicitHeight, parent.height - 32) : Math.min(Math.max(600, implicitHeight), parent.height - 32)
-    modal: true
-    focus: true
-    padding: 20
+    height: fitHeight(result !== null || groupInvite ? implicitHeight : Math.max(600, implicitHeight))
 
     onOpened: {
-        contentItem.forceActiveFocus()
         result = null
         error = ""
         linkField.text = ""
@@ -104,16 +92,6 @@ Popup {
     onClosed: {
         result = null
         shownInvite = null
-    }
-
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
     }
 
     MediaDevices {
@@ -138,91 +116,39 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 12
 
-        TabBar {
-            id: tabs
+        UnderlineTabBar {
             Layout.fillWidth: true
             visible: dialog.result === null && !dialog.pickOnly && !dialog.groupInvite
+            tabs: [qsTr("My QR code"), qsTr("Scan")]
             currentIndex: dialog.tab
             onCurrentIndexChanged: dialog.tab = currentIndex
-            background: null
-
-            Repeater {
-                model: [qsTr("My QR code"), qsTr("Scan")]
-
-                delegate: TabButton {
-                    id: tabButton
-
-                    required property string modelData
-
-                    text: modelData
-
-                    contentItem: Text {
-                        text: tabButton.text
-                        color: tabButton.checked ? Theme.highlight : Theme.buttonText
-                        font.pointSize: Theme.fontSize
-                        font.weight: Font.DemiBold
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-
-                    background: Rectangle {
-                        color: "transparent"
-
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            width: parent.width
-                            height: 2
-                            color: tabButton.checked ? Theme.highlight : Theme.separator
-                        }
-                    }
-
-                    HoverHandler {
-                        cursorShape: Qt.PointingHandCursor
-                    }
-                }
-            }
         }
 
-        Text {
+        DialogTitle {
             Layout.fillWidth: true
             visible: dialog.result === null && (dialog.pickOnly || dialog.groupInvite)
             text: dialog.pickOnly ? qsTr("Scan a code") : dialog.invite.title || ""
-            color: Theme.text
-            font.pointSize: Theme.fs(18)
-            font.weight: Font.Bold
             elide: Text.ElideRight
         }
 
-        // ---------------------------------------------------------------- My QR code
+        // My QR code
         ColumnLayout {
             visible: dialog.result === null && dialog.tab === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 12
 
-            Text {
-                Layout.fillWidth: true
+            HintText {
                 text: dialog.groupInvite ? dialog.invite.text || ""
                     : qsTr("Anyone who scans this code or opens the link can start an end-to-end encrypted chat with you.")
-                color: Theme.buttonText
-                font.pointSize: Theme.fs(12)
-                wrapMode: Text.Wrap
             }
 
-            Rectangle {
+            QrCode {
                 Layout.alignment: Qt.AlignHCenter
-                // The image picks a size near the requested one so its modules are whole pixels.
-                Layout.preferredWidth: qrImage.implicitWidth + 28
-                Layout.preferredHeight: qrImage.implicitHeight + 28
-                color: "white"
+                source: dialog.invite.qrImage || ""
+                size: 232
+                margin: 14
                 radius: 6
-
-                Image {
-                    id: qrImage
-                    anchors.centerIn: parent
-                    source: dialog.invite.qrImage || ""
-                    sourceSize: Qt.size(232, 232)
-                    smooth: false
-                }
             }
 
             // The link itself, selectable.
@@ -252,10 +178,7 @@ Popup {
                 Layout.fillHeight: true
             }
 
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: 8
-
+            DialogButtons {
                 NButton {
                     text: qsTr("Copy link")
                     primary: false
@@ -272,7 +195,7 @@ Popup {
             }
         }
 
-        // ---------------------------------------------------------------- Scan
+        // Scan
         ColumnLayout {
             visible: dialog.result === null && dialog.tab === 1
             Layout.fillWidth: true
@@ -372,19 +295,16 @@ Popup {
             }
         }
 
-        // ---------------------------------------------------------------- Result
+        // Result
         ColumnLayout {
             visible: dialog.result !== null
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 12
 
-            Text {
+            DialogTitle {
                 Layout.fillWidth: true
                 text: dialog.result ? dialog.result.title : ""
-                color: Theme.text
-                font.pointSize: Theme.fs(18)
-                font.weight: Font.Bold
                 wrapMode: Text.Wrap
             }
 
@@ -413,10 +333,7 @@ Popup {
                 Layout.fillHeight: true
             }
 
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                spacing: 8
-
+            DialogButtons {
                 NButton {
                     text: dialog.linkMode ? qsTr("Cancel") : qsTr("Back")
                     primary: false

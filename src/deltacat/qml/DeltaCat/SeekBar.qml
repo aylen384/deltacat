@@ -6,13 +6,12 @@ Slider {
     id: control
 
     property color fillColor: Theme.highlight
-    // The not yet played part; clearly visible on the message cards.
+    // The unplayed part.
     property color trackColor: Theme.dark ? "#5f6570" : "#c2c6cc"
     readonly property real handleSize: pressed || hovered ? 14 : 12
-    // The handle's center moves between 7 px from both ends (fixed, so it doesn't shift
-    // when it grows on hover).
+    // Handle center, 7 px from both ends (so it doesn't shift when growing on hover).
     readonly property real handleCenter: 7 + visualPosition * (availableWidth - 14)
-    // The line is a bit shorter than that, so the handle always covers its ends.
+    // The line is a bit shorter, so the handle covers its ends.
     readonly property real lineInset: 1
 
     implicitHeight: 16

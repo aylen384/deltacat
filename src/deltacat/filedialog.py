@@ -1,7 +1,4 @@
-"""File dialogs through QFileDialog, exposed to QML as `NativeFileDialog`.
-
-QFileDialog shows the platform theme's dialog (e.g. KDE's on Plasma) or Qt's own widget dialog.
-"""
+"""File dialogs through QFileDialog (the platform theme's or Qt's own), for QML as `NativeFileDialog`."""
 
 import os
 
@@ -34,15 +31,17 @@ class NativeFileDialog(QObject):
             setattr(self, attr, value)
             self.settingsChanged.emit()
 
-    title = Property(str, lambda s: s._title, lambda s, v: s._set("_title", v), notify=settingsChanged)
-    acceptLabel = Property(str, lambda s: s._accept_label, lambda s, v: s._set("_accept_label", v), notify=settingsChanged)
-    multiple = Property(bool, lambda s: s._multiple, lambda s, v: s._set("_multiple", v), notify=settingsChanged)
-    saveMode = Property(bool, lambda s: s._save, lambda s, v: s._set("_save", v), notify=settingsChanged)
-    currentName = Property(str, lambda s: s._current_name, lambda s, v: s._set("_current_name", v), notify=settingsChanged)
-    directory = Property(bool, lambda s: s._directory, lambda s, v: s._set("_directory", v), notify=settingsChanged)
-    nameFilters = Property(
-        "QStringList", lambda s: s._name_filters, lambda s, v: s._set("_name_filters", list(v)), notify=settingsChanged
-    )
+    def _prop(type_, attr, convert=lambda v: v, notify=settingsChanged):
+        return Property(type_, lambda s: getattr(s, attr), lambda s, v: s._set(attr, convert(v)), notify=notify)
+
+    title = _prop(str, "_title")
+    acceptLabel = _prop(str, "_accept_label")
+    multiple = _prop(bool, "_multiple")
+    saveMode = _prop(bool, "_save")
+    currentName = _prop(str, "_current_name")
+    directory = _prop(bool, "_directory")
+    nameFilters = _prop("QStringList", "_name_filters", list)
+    del _prop
 
     @Slot("QStringList", result="QStringList")
     def patterns(self, types):
@@ -65,7 +64,6 @@ class NativeFileDialog(QObject):
 
     @Slot()
     def open(self):
-        global _last_dir
         if self._dialog is not None:
             self._dialog.raise_()
             return

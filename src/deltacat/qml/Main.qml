@@ -40,24 +40,46 @@ ApplicationWindow {
         property real roomListWidth: 320
     }
 
+    component AppShortcut: Shortcut {
+        context: Qt.ApplicationShortcut
+        enabled: !!Backend.selfInfo.configured
+    }
+
+    function applyTheme() {
+        settings.darkTheme = Theme.dark
+        Backend.settings.setColors(Theme.text, Theme.separator)
+    }
+
     Component.onCompleted: {
         Theme.dark = settings.darkTheme
-        Backend.settings.setColors(Theme.text, Theme.separator)
+        applyTheme()
     }
 
     Connections {
         target: Theme
         function onDarkChanged() {
-            settings.darkTheme = Theme.dark
-            Backend.settings.setColors(Theme.text, Theme.separator)
+            win.applyTheme()
         }
     }
 
-    Shortcut {
+    AppShortcut {
         sequence: "Ctrl+K"
-        context: Qt.ApplicationShortcut
-        enabled: !!Backend.selfInfo.configured
         onActivated: quickSwitcher.open()
+    }
+
+    AppShortcut {
+        sequences: [StandardKey.Preferences, "Ctrl+,"]
+        onActivated: settingsDialog.show(0)
+    }
+
+    AppShortcut {
+        sequence: "Ctrl+PgUp"
+        onActivated: Backend.selectAdjacentChat(-1)
+    }
+
+    AppShortcut {
+        sequence: "Ctrl+PgDown"
+        onActivated: Backend.selectAdjacentChat(1)
     }
 
     onActiveChanged: Backend.setWindowActive(active)
@@ -69,16 +91,30 @@ ApplicationWindow {
             snackbar.show(text)
         }
         function onInviteRequested(info) {
-            qrDialogLoader.active = true
-            qrDialogLoader.item.showInvite(info)
+            win.qrDialog().showInvite(info)
         }
         function onUrlRequested(url) {
-            if (Backend.selfInfo.configured) {
-                qrDialogLoader.active = true
-                qrDialogLoader.item.openLink(url)
-            } else {
+            if (Backend.selfInfo.configured)
+                win.qrDialog().openLink(url)
+            else
                 loginPage.openLink(url)
-            }
+        }
+        function onMessageRequested(chatId, msgId) {
+            win.raiseWindow()
+        }
+        function onForwardRequested(msgId) {
+            win.pickChat(qsTr("Forward to…"), chatId => Backend.forwardMessage(msgId, chatId))
+        }
+        function onShareContactRequested(contactId) {
+            win.pickChat(qsTr("Share contact with…"), chatId => Backend.shareContact(contactId, chatId))
+        }
+    }
+
+    Connections {
+        target: Backend.webxdc
+        // webxdc.sendToChat(): choose the chat whose draft gets the app's file/text.
+        function onShareRequested(key) {
+            win.pickChat(qsTr("Send to chat…"), chatId => Backend.webxdc.shareTo(key, chatId), () => Backend.webxdc.shareCancelled(key))
         }
     }
 
@@ -219,50 +255,15 @@ ApplicationWindow {
         onUserRequested: contactId => timelineView.openUserInfo(contactId)
     }
 
-    // Call window; loaded by URL so QtWebEngine is only needed while calling.
+    // Loaded by URL so QtWebEngine is only needed while calling.
     Loader {
-        id: callWindowLoader
         active: Backend.calls.active && Backend.calls.available
         source: "DeltaCat/CallWindow.qml"
     }
 
-    // Webxdc app windows (need QtWebEngine as well).
     Loader {
         active: Backend.webxdc.available
         source: "DeltaCat/WebxdcWindows.qml"
-    }
-
-    function raiseWindow() {
-        if (win.visibility === Window.Minimized || win.visibility === Window.Hidden)
-            win.showNormal()
-        win.raise()
-        win.requestActivate()
-    }
-
-    Connections {
-        target: Backend.webxdc
-        // webxdc.sendToChat(): choose the chat whose draft gets the app's file/text.
-        function onShareRequested(key) {
-            win.raiseWindow()
-            quickSwitcher.pick(qsTr("Send to chat…"), chatId => Backend.webxdc.shareTo(key, chatId), () => Backend.webxdc.shareCancelled(key))
-        }
-    }
-
-    Connections {
-        target: Backend
-        function onMessageRequested(chatId, msgId) {
-            win.raiseWindow()
-        }
-        // Forward a message / share an app: pick the chat.
-        function onForwardRequested(msgId) {
-            win.raiseWindow()
-            quickSwitcher.pick(qsTr("Forward to…"), chatId => Backend.forwardMessage(msgId, chatId))
-        }
-        // Share a contact: pick the chat to send it to.
-        function onShareContactRequested(contactId) {
-            win.raiseWindow()
-            quickSwitcher.pick(qsTr("Share contact with…"), chatId => Backend.shareContact(contactId, chatId))
-        }
     }
 
     // Loaded on first use: QtMultimedia (camera) is only initialized when needed.
@@ -272,38 +273,34 @@ ApplicationWindow {
         sourceComponent: QrDialog {}
     }
 
+    function qrDialog() {
+        qrDialogLoader.active = true
+        return qrDialogLoader.item
+    }
+
     function showQrDialog(tab) {
-        qrDialogLoader.active = true
-        qrDialogLoader.item.pickOnly = false
-        qrDialogLoader.item.show(tab)
+        const d = qrDialog()
+        d.pickOnly = false
+        d.show(tab)
     }
 
-    // Scan or paste a code and pass its text to `callback` (used by the login page).
+    // Scan or paste a code and pass its text to `callback` (login page).
     function showQrPicker(callback) {
-        qrDialogLoader.active = true
-        qrDialogLoader.item.pickOnly = true
-        qrDialogLoader.item.pickCallback = callback
-        qrDialogLoader.item.show(1)
+        const d = qrDialog()
+        d.pickOnly = true
+        d.pickCallback = callback
+        d.show(1)
     }
 
-    Shortcut {
-        sequences: [StandardKey.Preferences, "Ctrl+,"]
-        context: Qt.ApplicationShortcut
-        enabled: !!Backend.selfInfo.configured
-        onActivated: settingsDialog.show(0)
+    function raiseWindow() {
+        if (win.visibility === Window.Minimized || win.visibility === Window.Hidden)
+            win.showNormal()
+        win.raise()
+        win.requestActivate()
     }
 
-    Shortcut {
-        sequence: "Ctrl+PgUp"
-        context: Qt.ApplicationShortcut
-        enabled: !!Backend.selfInfo.configured
-        onActivated: Backend.selectAdjacentChat(-1)
-    }
-
-    Shortcut {
-        sequence: "Ctrl+PgDown"
-        context: Qt.ApplicationShortcut
-        enabled: !!Backend.selfInfo.configured
-        onActivated: Backend.selectAdjacentChat(1)
+    function pickChat(title, callback, cancelled) {
+        raiseWindow()
+        quickSwitcher.pick(title, callback, cancelled)
     }
 }

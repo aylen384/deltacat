@@ -1,29 +1,21 @@
 import QtQuick
-import QtQuick.Controls
 import QtMultimedia
 
-// Video playback inside ImageViewer. Loaded by URL only for videos, so QtMultimedia is
-// only initialized when one is shown. Click the video to play/pause; controls below.
+// Video playback in ImageViewer, loaded only for videos (so QtMultimedia is initialized
+// only then). Click the video to play/pause; controls below.
 Item {
     id: root
 
     property url source
 
-    // A click next to the video (like next to an image: close the viewer).
+    // A click next to the video (closes the viewer).
     signal backgroundClicked
 
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     readonly property bool failed: player.error !== MediaPlayer.NoError
 
     function togglePlay() {
-        if (playing)
-            player.pause()
-        else
-            player.play()
-    }
-
-    function seekBy(ms) {
-        player.setPosition(Math.max(0, Math.min(player.duration, player.position + ms)))
+        playing ? player.pause() : player.play()
     }
 
     function toggleMute() {
@@ -72,21 +64,13 @@ Item {
     }
 
     // Big play symbol while paused (and at the end).
-    Rectangle {
+    CircleIcon {
         anchors.centerIn: video
-        width: 72
-        height: 72
-        radius: 36
+        size: 72
+        iconSize: 44
+        iconName: "play"
         visible: !root.playing && !root.failed && player.duration > 0
         color: Qt.rgba(0, 0, 0, 0.5)
-
-        Icon {
-            anchors.centerIn: parent
-            width: 44
-            height: 44
-            color: "white"
-            iconName: "play"
-        }
     }
 
     Text {
@@ -112,7 +96,7 @@ Item {
         visible: !root.failed
 
         Row {
-            id: left
+            id: leftControls
             anchors.left: parent.left
             anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -137,14 +121,12 @@ Item {
         }
 
         SeekBar {
-            id: seekBar
-            anchors.left: left.right
+            anchors.left: leftControls.right
             anchors.right: mute.left
             anchors.leftMargin: 12
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             trackColor: Qt.rgba(1, 1, 1, 0.35)
-            from: 0
             to: Math.max(1, player.duration)
             value: player.position
             enabled: player.seekable

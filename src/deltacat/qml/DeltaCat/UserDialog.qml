@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // User info: avatar, name, status, last seen, shared groups and actions.
-Popup {
+ModalDialog {
     id: dialog
 
     property var info: ({})
@@ -14,15 +14,7 @@ Popup {
     signal mediaRequested(int chatId, string name)
     signal avatarRequested(string path, string name)
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(440, parent.width - 32)
-    height: Math.min(implicitHeight, parent.height - 32)
-    modal: true
-    // Take keyboard focus so Esc closes the dialog right away.
-    onOpened: contentItem.forceActiveFocus()
-    focus: true
-    padding: 20
+    height: fitHeight(implicitHeight)
 
     function show(id) {
         contactId = id
@@ -45,16 +37,6 @@ Popup {
         function onChatChanged() {
             dialog.close()
         }
-    }
-
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
     }
 
     contentItem: ColumnLayout {
@@ -106,12 +88,9 @@ Popup {
             Layout.fillWidth: false
             spacing: 6
 
-            Text {
+            DialogTitle {
                 Layout.maximumWidth: dialog.availableWidth - 40
                 text: dialog.info.name || ""
-                color: Theme.text
-                font.pointSize: Theme.fs(18)
-                font.weight: Font.Bold
                 elide: Text.ElideRight
             }
 

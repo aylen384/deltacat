@@ -1,8 +1,7 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
-Popup {
+ModalDialog {
     id: dialog
 
     property string title
@@ -12,11 +11,7 @@ Popup {
     property var handler: null
     property string errorText
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(440, parent.width - 32)
-    modal: true
-    padding: 20
+    focusOnOpen: false
 
     function ask(title, label, placeholder, text, acceptText, handler) {
         dialog.title = title
@@ -39,23 +34,11 @@ Popup {
             close()
     }
 
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
-    }
-
     contentItem: ColumnLayout {
         spacing: 12
 
-        Text {
+        DialogTitle {
             text: dialog.title
-            color: Theme.text
-            font.pointSize: Theme.fs(18)
             font.weight: Font.DemiBold
         }
 
@@ -82,10 +65,7 @@ Popup {
             wrapMode: Text.Wrap
         }
 
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-
+        DialogButtons {
             NButton {
                 text: qsTr("Cancel")
                 primary: false

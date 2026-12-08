@@ -35,6 +35,5 @@ Rectangle {
         source: root.url ? "image://avatar/" + encodeURIComponent(root.url) : ""
         sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
         asynchronous: true
-        smooth: true
     }
 }

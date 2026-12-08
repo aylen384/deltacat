@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // Message info like Delta Chat Desktop: who sent it when, who read it when,
 // plus a "Developer" tab with core's raw text info.
-Popup {
+ModalDialog {
     id: dialog
 
     property var details: ({})
@@ -12,21 +12,13 @@ Popup {
 
     signal userRequested(int contactId)
 
-    // Real contacts (and yourself) have info; core's special contacts (info messages,
-    // device chat) don't.
+    // Real contacts and yourself have info; core's special contacts (device chat etc.) don't.
     function hasInfo(contactId) {
         return contactId === 1 || contactId > 9
     }
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(520, parent.width - 32)
-    height: Math.min(implicitHeight, parent.height - 32)
-    modal: true
-    // Take keyboard focus so Esc closes the dialog right away.
-    onOpened: contentItem.forceActiveFocus()
-    focus: true
-    padding: 20
+    preferredWidth: 520
+    height: fitHeight(implicitHeight)
 
     function show(msgId) {
         const d = Backend.messageDetails(msgId)
@@ -37,21 +29,12 @@ Popup {
         open()
     }
 
-    background: Rectangle {
-        color: Theme.window
-        radius: 6
-        border.color: Theme.separator
-    }
-
-    Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.5)
-    }
-
     component InfoRow: RowLayout {
         property string label
         property string value
         property color valueColor: Theme.text
 
+        Layout.fillWidth: true
         visible: value !== ""
         spacing: Theme.paddingMedium
 
@@ -77,11 +60,9 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
 
-            Text {
+            DialogTitle {
                 Layout.fillWidth: true
                 text: qsTr("Message info")
-                color: Theme.text
-                font.pointSize: Theme.fs(18)
                 font.weight: Font.DemiBold
             }
 
@@ -128,7 +109,7 @@ Popup {
             }
         }
 
-        // --- Info view
+        // Info view
         ColumnLayout {
             visible: !dialog.developer
             Layout.fillWidth: true
@@ -145,25 +126,21 @@ Popup {
             }
 
             InfoRow {
-                Layout.fillWidth: true
                 label: qsTr("Sent")
                 value: dialog.details.sent || ""
             }
 
             InfoRow {
-                Layout.fillWidth: true
                 label: qsTr("Received")
                 value: dialog.details.received || ""
             }
 
             InfoRow {
-                Layout.fillWidth: true
                 label: qsTr("State")
                 value: (dialog.details.state || "") + (dialog.details.encrypted ? ", " + qsTr("encrypted") : "")
             }
 
             InfoRow {
-                Layout.fillWidth: true
                 label: qsTr("Error")
                 value: dialog.details.error || ""
                 valueColor: Theme.red
@@ -218,32 +195,18 @@ Popup {
             }
         }
 
-        // --- Developer view: core's text representation
+        // Developer view: core's text representation
         ScrollView {
             visible: dialog.developer
             Layout.fillWidth: true
             Layout.preferredHeight: 320
 
-            TextArea {
+            CodeView {
                 text: dialog.details.info || ""
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                color: Theme.text
-                selectionColor: Theme.highlight
-                font.family: "monospace"
-                font.pointSize: Theme.fs(12)
-                background: Rectangle {
-                    color: Theme.base
-                    radius: 3
-                }
             }
         }
 
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            spacing: 8
-
+        DialogButtons {
             NButton {
                 visible: dialog.developer
                 text: qsTr("Copy")

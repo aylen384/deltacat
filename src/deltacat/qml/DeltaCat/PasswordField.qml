@@ -1,7 +1,6 @@
 import QtQuick
-import QtQuick.Controls
 
-// NTextField for passwords, with an eye button to show/hide what was typed.
+// Password field with a show/hide button.
 NTextField {
     id: field
 

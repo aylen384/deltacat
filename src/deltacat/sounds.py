@@ -9,12 +9,14 @@ import time
 
 from PySide6.QtCore import QTimer, QUrl
 
+from .util import data_dirs
+
 MESSAGE = "message-new-instant"
 INCOMING_CALL = "phone-incoming-call"
 OUTGOING_CALL = "phone-outgoing-calling"
 
 RING_TIMEOUT_MS = 60_000
-# Silence between repeats, like the usual telephone cadence (~1 s tone, ~4 s pause).
+# Pause between repeats, like the usual telephone cadence (~1 s tone, ~4 s pause).
 RING_PAUSE_MS = 4000
 # The theme's call sounds are loud next to the message sound.
 VOLUME = {INCOMING_CALL: 0.3, OUTGOING_CALL: 0.3}
@@ -29,9 +31,7 @@ _last_message = 0.0
 
 
 def _file(name):
-    dirs = [os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))]
-    dirs += os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
-    for d in dirs:
+    for d in data_dirs():
         for ext in (".oga", ".ogg", ".wav"):
             path = os.path.join(d, "sounds", "freedesktop", "stereo", name + ext)
             if os.path.exists(path):
@@ -39,25 +39,28 @@ def _file(name):
     return ""
 
 
-def _player(name):
-    if name in _players:
-        return _players[name]
-    player = None
+def _load(name):
     path = _file(name)
-    if path:
-        try:
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+    if not path:
+        return None
+    try:
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
-            player = QMediaPlayer()
-            output = QAudioOutput(player)
-            output.setVolume(VOLUME.get(name, 1.0))
-            player.setAudioOutput(output)
-            player.setSource(QUrl.fromLocalFile(path))
-        except Exception:
-            logging.exception("could not load sound %s", path)
-            player = None
-    _players[name] = player
-    return player
+        player = QMediaPlayer()
+        output = QAudioOutput(player)
+        output.setVolume(VOLUME.get(name, 1.0))
+        player.setAudioOutput(output)
+        player.setSource(QUrl.fromLocalFile(path))
+        return player
+    except Exception:
+        logging.exception("could not load sound %s", path)
+        return None
+
+
+def _player(name):
+    if name not in _players:
+        _players[name] = _load(name)
+    return _players[name]
 
 
 def play_message():
