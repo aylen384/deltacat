@@ -139,7 +139,11 @@ ModalDialog {
                         cursorShape: Qt.PointingHandCursor
                     }
 
+                    // Taps here and below grab the press: by default a TapHandler only grabs it
+                    // passively, so it also reaches the chat behind the dialog (and a video
+                    // message there would open in the viewer).
                     TapHandler {
+                        gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: dialog.tab = tabButton.modelData.key
                     }
                 }
@@ -239,10 +243,12 @@ ModalDialog {
                         }
 
                         TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
                             onTapped: dialog.activate(tile.modelData)
                         }
 
                         TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
                             acceptedButtons: Qt.RightButton
                             onTapped: dialog.openMenu(tile.modelData)
                         }
@@ -322,10 +328,12 @@ ModalDialog {
                     }
 
                     TapHandler {
+                        gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: dialog.activate(row.modelData)
                     }
 
                     TapHandler {
+                        gesturePolicy: TapHandler.ReleaseWithinBounds
                         acceptedButtons: Qt.RightButton
                         onTapped: dialog.openMenu(row.modelData)
                     }
