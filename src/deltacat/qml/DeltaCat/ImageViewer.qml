@@ -7,13 +7,14 @@ import QtQuick.Controls
 Popup {
     id: viewer
 
-    property string url
     // Images to step through (Backend.chatImages() items, oldest first) and the shown one.
     property var images: []
     property int index: 0
     // "All chats": also say in which chat an image was posted.
     property bool showChat: false
     readonly property var current: images[index] || ({})
+    // Derived from `current`, so it never lags behind `isVideo` while stepping.
+    readonly property string url: current.file || ""
     readonly property bool isVideo: current.viewType === "Video"
     // Images that aren't a message's (avatars) have no msgId but a path.
     readonly property bool canSave: !!current.msgId || !!current.path
@@ -44,10 +45,10 @@ Popup {
     // `msgId` picks the image in `list` (identical images share one file).
     function show(u, list, withChat, msgId) {
         const i = (list || []).findIndex(it => msgId ? it.msgId === msgId : it.file === u)
-        images = i >= 0 ? list : [{ file: u }]
+        const video = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i.test(u)
+        images = i >= 0 ? list : [{ file: u, viewType: video ? "Video" : "Image" }]
         index = Math.max(0, i)
         showChat = !!withChat
-        url = u
         open()
     }
 
@@ -56,7 +57,6 @@ Popup {
         if (i < 0 || i >= images.length)
             return
         index = i
-        url = images[i].file
         zoom = 1
     }
 
@@ -94,7 +94,6 @@ Popup {
         stage.forceActiveFocus()
     }
     onClosed: {
-        url = ""
         images = []
     }
 
@@ -146,7 +145,7 @@ Popup {
             // Size that fits the window at zoom 1 (never upscaled beyond the original).
             readonly property real fitScale: sourceSize.width > 0 ? Math.min(1, (stage.width - 96) / sourceSize.width, (stage.height - 96) / sourceSize.height) : 1
 
-            source: viewer.isVideo ? "" : viewer.url
+            source: viewer.opened && !viewer.isVideo ? viewer.url : ""
             asynchronous: true
             smooth: true
             mipmap: true
@@ -217,7 +216,7 @@ Popup {
             anchors.fill: parent
             active: viewer.opened && viewer.isVideo
             source: "VideoView.qml"
-            onLoaded: item.source = Qt.binding(() => viewer.url)
+            onLoaded: item.source = Qt.binding(() => viewer.isVideo ? viewer.url : "")
         }
 
         Connections {
