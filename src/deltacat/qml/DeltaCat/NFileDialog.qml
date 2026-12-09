@@ -38,6 +38,18 @@ Item {
         directory: root.selectFolder
         currentName: root.currentName
         nameFilters: root.nameFilters
+        // Qt's own dialog in the dark theme; in the light one it keeps the desktop's colors.
+        colors: Theme.dark ? {
+            window: Theme.window,
+            base: Theme.base,
+            alternateBase: Theme.alternateBase,
+            button: Theme.alternateBase,
+            text: Theme.text,
+            disabled: Theme.buttonText,
+            highlight: Theme.highlight,
+            highlightedText: Theme.highlightedText,
+            separator: Theme.separator
+        } : {}
         onAccepted: urls => root.accepted(urls)
         onRejected: root.rejected()
     }
