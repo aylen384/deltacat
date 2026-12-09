@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// User info: avatar, name, status, last seen, shared groups and actions.
+// User info: header (picture, name, own name, last seen), bio, actions and shared chats.
 ModalDialog {
     id: dialog
 
@@ -14,6 +14,7 @@ ModalDialog {
     signal mediaRequested(int chatId, string name)
     signal avatarRequested(string path, string name)
 
+    preferredWidth: 520
     height: fitHeight(implicitHeight)
 
     function show(id) {
@@ -26,6 +27,24 @@ ModalDialog {
 
     function reload() {
         info = Backend.contactInfo(contactId)
+    }
+
+    function startRenaming() {
+        header.nameField.text = info.localName || info.name || ""
+        renaming = true
+        header.nameField.forceActiveFocus()
+        header.nameField.selectAll()
+    }
+
+    function saveName() {
+        Backend.renameContact(contactId, header.nameField.text)
+        renaming = false
+        reload()
+    }
+
+    function cancelRenaming() {
+        renaming = false
+        dialog.contentItem.forceActiveFocus()
     }
 
     Connections {
@@ -42,170 +61,58 @@ ModalDialog {
     contentItem: ColumnLayout {
         spacing: 10
 
-        Avatar {
-            id: contactAvatar
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: 96
+        InfoHeader {
+            id: header
+            title: dialog.info.name || ""
             url: dialog.info.avatar || ""
-            name: dialog.info.name || ""
             avatarColor: dialog.info.color || Theme.highlight
-
+            avatarEditable: false
             // A picture (not the colored initial) opens in the image viewer.
-            HoverHandler {
-                id: contactAvatarHover
-                enabled: contactAvatar.url !== ""
-                cursorShape: Qt.PointingHandCursor
-            }
+            avatarInteractive: !!dialog.info.avatar
+            avatarTip: qsTr("View picture")
+            online: !!dialog.info.recentlySeen
+            bot: !!dialog.info.isBot
+            canEdit: !dialog.info.isSelf
+            editTip: qsTr("Rename contact")
+            editing: dialog.renaming
+            saveTip: qsTr("Save (empty resets to their own name)")
+            nameField.placeholderText: dialog.info.authName || qsTr("Name")
+            onAvatarTapped: dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
+            onEditRequested: dialog.startRenaming()
+            onEditAccepted: dialog.saveName()
+            onEditCanceled: dialog.cancelRenaming()
 
-            TapHandler {
-                enabled: contactAvatar.url !== ""
-                onTapped: dialog.avatarRequested(contactAvatar.url, contactAvatar.name)
-            }
-
-            ToolTip.visible: contactAvatarHover.hovered
-            ToolTip.text: qsTr("View picture")
-            ToolTip.delay: 500
-
-            Rectangle {
-                visible: !!dialog.info.recentlySeen
-                width: 20
-                height: 20
-                radius: 10
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 4
-                color: Theme.green
-                border.width: 3
-                border.color: Theme.window
-            }
-        }
-
-        // Name, or the rename field
-        RowLayout {
-            visible: !dialog.renaming
-            Layout.alignment: Qt.AlignHCenter
-            Layout.fillWidth: false
-            spacing: 6
-
-            DialogTitle {
-                Layout.maximumWidth: dialog.availableWidth - 40
-                text: dialog.info.name || ""
+            Text {
+                Layout.fillWidth: true
+                visible: !!dialog.info.localName && !!dialog.info.authName
+                text: qsTr("Calls themselves “%1”").arg(dialog.info.authName || "")
+                color: Theme.buttonText
                 elide: Text.ElideRight
             }
 
-            Rectangle {
-                visible: !!dialog.info.isBot
-                implicitWidth: botLabel.implicitWidth + 10
-                implicitHeight: botLabel.implicitHeight + 4
-                radius: 3
-                color: Qt.alpha(Theme.highlight, 0.25)
-
-                Text {
-                    id: botLabel
-                    anchors.centerIn: parent
-                    text: qsTr("Bot")
-                    color: Theme.text
-                    font.pointSize: Theme.fs(11)
-                    font.weight: Font.Bold
-                }
+            Text {
+                visible: text !== ""
+                text: dialog.info.isSelf ? "" : dialog.info.recentlySeen ? qsTr("Recently seen") : dialog.info.lastSeen ? qsTr("Last seen %1").arg(dialog.info.lastSeen) : ""
+                color: dialog.info.recentlySeen ? Theme.green : Theme.buttonText
             }
 
-            IconButton {
-                visible: !dialog.info.isSelf
-                iconName: "edit"
-                iconSize: 16
-                tip: qsTr("Rename contact")
-                onClicked: {
-                    renameField.text = dialog.info.localName || dialog.info.name || ""
-                    dialog.renaming = true
-                    renameField.forceActiveFocus()
-                    renameField.selectAll()
-                }
+            Text {
+                visible: !!dialog.info.isBlocked
+                text: qsTr("Blocked")
+                color: Theme.red
+                font.weight: Font.Bold
             }
-        }
-
-        RowLayout {
-            visible: dialog.renaming
-            Layout.fillWidth: true
-            spacing: 6
-
-            NTextField {
-                id: renameField
-                Layout.fillWidth: true
-                placeholderText: dialog.info.authName || qsTr("Name")
-                onAccepted: saveName.clicked()
-                Keys.onEscapePressed: dialog.renaming = false
-            }
-
-            IconButton {
-                id: saveName
-                iconName: "check"
-                tip: qsTr("Save (empty resets to their own name)")
-                onClicked: {
-                    Backend.renameContact(dialog.contactId, renameField.text)
-                    dialog.renaming = false
-                    dialog.reload()
-                }
-            }
-
-            IconButton {
-                iconName: "close"
-                tip: qsTr("Cancel")
-                onClicked: dialog.renaming = false
-            }
-        }
-
-        Text {
-            visible: !!dialog.info.localName && !!dialog.info.authName
-            Layout.alignment: Qt.AlignHCenter
-            text: qsTr("Calls themselves “%1”").arg(dialog.info.authName || "")
-            color: Theme.buttonText
-            font.pointSize: Theme.fs(12)
-        }
-
-        Text {
-            visible: text !== ""
-            Layout.alignment: Qt.AlignHCenter
-            text: dialog.info.isSelf ? "" : dialog.info.recentlySeen ? qsTr("Recently seen") : dialog.info.lastSeen ? qsTr("Last seen %1").arg(dialog.info.lastSeen) : ""
-            color: dialog.info.recentlySeen ? Theme.green : Theme.buttonText
-            font.pointSize: Theme.fs(12)
-        }
-
-        Text {
-            visible: !!dialog.info.isBlocked
-            Layout.alignment: Qt.AlignHCenter
-            text: qsTr("Blocked")
-            color: Theme.red
-            font.weight: Font.Bold
         }
 
         // Status / bio
-        Rectangle {
+        InfoTextBox {
             visible: (dialog.info.status || "") !== ""
-            Layout.fillWidth: true
-            implicitHeight: statusText.implicitHeight + 16
-            radius: 4
-            color: Theme.base
-
-            TextEdit {
-                id: statusText
-                x: 8
-                y: 8
-                width: parent.width - 16
-                text: dialog.info.status || ""
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                color: Theme.text
-                selectionColor: Theme.highlight
-                textFormat: TextEdit.PlainText
-            }
+            html: dialog.info.statusHtml || ""
         }
 
         RowLayout {
             visible: !dialog.info.isSelf
-            Layout.alignment: Qt.AlignHCenter
+            Layout.alignment: Qt.AlignLeft
             Layout.fillWidth: false
             spacing: 8
 

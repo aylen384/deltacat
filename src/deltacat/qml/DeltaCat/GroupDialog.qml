@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Group / channel settings: name, topic (description) and member management.
+// Group / channel info: header (picture, name, member count), topic and member management.
 ModalDialog {
     id: dialog
 
@@ -36,24 +36,33 @@ ModalDialog {
             candidates = Backend.memberCandidates(searchField.text)
     }
 
-    // Values last loaded into the fields; "dirty" means the user edited them since.
-    property string loadedName
-    property string loadedTopic
+    // Name and topic are being edited.
+    property bool editing: false
 
-    function resetFields() {
-        loadedName = info.name || ""
-        loadedTopic = info.description || ""
-        nameField.text = loadedName
-        topicField.text = loadedTopic
+    function startEditing() {
+        header.nameField.text = info.name || ""
+        topicField.text = info.description || ""
+        editing = true
+        header.nameField.forceActiveFocus()
     }
 
-    readonly property bool dirty: nameField.text !== loadedName || topicField.text !== loadedTopic
+    function save() {
+        if (header.nameField.text.trim() === "")
+            return
+        Backend.updateChat(header.nameField.text, topicField.text)
+        editing = false
+    }
+
+    function cancelEditing() {
+        editing = false
+        dialog.contentItem.forceActiveFocus()
+    }
 
     onOpened: {
         adding = false
         searching = false
+        editing = false
         searchField.text = ""
-        resetFields()
         reload()
     }
 
@@ -62,8 +71,6 @@ ModalDialog {
         enabled: dialog.opened
         function onChatInfoChanged() {
             dialog.reload()
-            if (!dialog.dirty)
-                dialog.resetFields()
         }
         function onChatChanged() {
             dialog.close()
@@ -73,99 +80,67 @@ ModalDialog {
     contentItem: ColumnLayout {
         spacing: 12
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.paddingLarge
+        InfoHeader {
+            id: header
+            title: dialog.info.name || ""
+            url: dialog.info.avatar || ""
+            avatarColor: dialog.info.color || Theme.highlight
+            avatarEditable: dialog.canManage
+            avatarInteractive: dialog.canManage || !!dialog.info.avatar
+            avatarTip: dialog.canManage ? qsTr("Change picture") : qsTr("View picture")
+            canEdit: dialog.canManage
+            editTip: dialog.isChannel ? qsTr("Edit channel name and topic") : qsTr("Edit group name and topic")
+            editing: dialog.editing
+            canSave: header.nameField.text.trim() !== ""
+            onAvatarTapped: dialog.canManage ? pictureMenu.popup() : dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
+            onEditRequested: dialog.startEditing()
+            onEditAccepted: dialog.save()
+            onEditCanceled: dialog.cancelEditing()
 
-            EditableAvatar {
-                Layout.preferredWidth: 56
-                Layout.preferredHeight: 56
-                url: dialog.info.avatar || ""
-                name: dialog.info.name || ""
-                avatarColor: dialog.info.color || Theme.highlight
-                editable: dialog.canManage
-                interactive: dialog.canManage || !!dialog.info.avatar
-                onTapped: dialog.canManage ? pictureMenu.popup() : dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
+            Text {
+                text: dialog.info.membersText || ""
+                color: Theme.buttonText
+            }
 
-                ToolTip.visible: hovered
-                ToolTip.text: dialog.canManage ? qsTr("Change picture") : qsTr("View picture")
-                ToolTip.delay: 500
+            NMenu {
+                id: pictureMenu
 
-                NMenu {
-                    id: pictureMenu
-
-                    NMenuItem {
-                        text: qsTr("View picture")
-                        enabled: !!dialog.info.avatar
-                        onTriggered: dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
-                    }
-                    NMenuItem {
-                        text: qsTr("Choose picture…")
-                        onTriggered: pictureDialog.open()
-                    }
-                    NMenuItem {
-                        text: qsTr("Remove picture")
-                        enabled: !!dialog.info.avatar
-                        onTriggered: Backend.setChatImage("")
-                    }
+                NMenuItem {
+                    text: qsTr("View picture")
+                    enabled: !!dialog.info.avatar
+                    onTriggered: dialog.avatarRequested(dialog.info.avatar, dialog.info.name || "")
                 }
-
-                NFileDialog {
-                    id: pictureDialog
-                    title: qsTr("Choose a group picture")
-                    nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif)")]
-                    onAccepted: urls => Backend.setChatImage(urls[0])
+                NMenuItem {
+                    text: qsTr("Choose picture…")
+                    onTriggered: pictureDialog.open()
+                }
+                NMenuItem {
+                    text: qsTr("Remove picture")
+                    enabled: !!dialog.info.avatar
+                    onTriggered: Backend.setChatImage("")
                 }
             }
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-
-                DialogTitle {
-                    Layout.fillWidth: true
-                    text: dialog.isChannel ? qsTr("Channel settings") : qsTr("Group settings")
-                    elide: Text.ElideRight
-                }
-
-                Text {
-                    text: dialog.info.membersText || ""
-                    color: Theme.buttonText
-                }
+            NFileDialog {
+                id: pictureDialog
+                title: dialog.isChannel ? qsTr("Choose a channel picture") : qsTr("Choose a group picture")
+                nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp *.gif)")]
+                onAccepted: urls => Backend.setChatImage(urls[0])
             }
         }
 
-        NTextField {
-            id: nameField
-            Layout.fillWidth: true
-            label: qsTr("Name")
-            readOnly: !dialog.canManage
+        InfoTextBox {
+            visible: !dialog.editing
+            html: dialog.info.descriptionHtml || ""
+            placeholderText: qsTr("No topic")
         }
 
         LabeledTextArea {
             id: topicField
+            visible: dialog.editing
             label: qsTr("Topic")
-            readOnly: !dialog.canManage
-            placeholderText: dialog.canManage ? qsTr("Describe what this chat is about") : qsTr("No topic")
-        }
-
-        DialogButtons {
-            visible: dialog.canManage && dialog.dirty
-
-            NButton {
-                text: qsTr("Revert")
-                primary: false
-                onClicked: dialog.resetFields()
-            }
-
-            NButton {
-                text: qsTr("Save")
-                enabled: nameField.text.trim() !== ""
-                onClicked: {
-                    Backend.updateChat(nameField.text, topicField.text)
-                    dialog.resetFields()
-                }
-            }
+            placeholderText: qsTr("Describe what this chat is about")
+            Keys.onEscapePressed: dialog.cancelEditing()
         }
 
         Rectangle {

@@ -53,4 +53,6 @@ EditableAvatar 1.0 EditableAvatar.qml
 CircleIcon 1.0 CircleIcon.qml
 MediaIcon 1.0 MediaIcon.qml
 CardLabel 1.0 CardLabel.qml
+InfoHeader 1.0 InfoHeader.qml
+InfoTextBox 1.0 InfoTextBox.qml
 DropdownList 1.0 DropdownList.qml
