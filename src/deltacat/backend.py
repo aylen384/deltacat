@@ -1264,6 +1264,8 @@ class Backend(QObject):
             "fileName": m.get("fileName") or os.path.basename(file),
             "fileSize": human_size(m.get("fileBytes")),
             "thumbnail": self._video_thumbnail(file) if view_type == "Video" else "",
+            "duration": m.get("duration")
+            or (self._durations.known(file) if view_type in ("Audio", "Voice") else 0),
             "time": chatlist_time(ts * 1000),
             "fullTime": full_time(ts),
             "outgoing": outgoing,

@@ -79,6 +79,10 @@ class AudioDurations(MediaQueue):
         self._enqueue(path)
         return 0
 
+    def known(self, path):
+        """Length of `path` in ms if already known, else 0 (without looking it up)."""
+        return self._known.get(path, 0)
+
     def _setup(self, player):
         player.durationChanged.connect(self._on_duration)
 

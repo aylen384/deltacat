@@ -19,6 +19,12 @@ ModalDialog {
         { key: "files", label: qsTr("Files") }
     ]
     readonly property var items: media[tab] || []
+    // Audio plays in the timeline's player (so it goes on after closing, like there).
+    property Item timeline
+    readonly property var player: timeline ? timeline.audio : null
+    // The audio last started here, to stop it on closing if it isn't in the open chat.
+    property int playedMsgId: 0
+    property int playedChatId: 0
 
     signal imageRequested(string url, int msgId)
     signal saveRequested(int msgId, string fileName)
@@ -42,8 +48,32 @@ ModalDialog {
         media = Backend.chatMedia(chatId)
     }
 
+    function isAudio(item) {
+        return item.viewType === "Audio" || item.viewType === "Voice"
+    }
+
+    function toggleAudio(item) {
+        playedMsgId = item.msgId
+        playedChatId = item.chatId
+        timeline.toggleAudio(item.msgId, item.file)
+    }
+
+    function time(ms, round) {
+        const s = (round ? Math.round : Math.floor)(Math.max(0, ms) / 1000)
+        return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + s % 60
+    }
+
+    onClosed: {
+        if (player && playedMsgId && player.msgId === playedMsgId && playedChatId !== Backend.currentChatId)
+            player.stop()
+        playedMsgId = 0
+        playedChatId = 0
+    }
+
     function activate(item) {
-        if (item.viewType === "Webxdc")
+        if (isAudio(item) && timeline)
+            toggleAudio(item)
+        else if (item.viewType === "Webxdc")
             Backend.webxdc.open(item.msgId)
         else if (item.viewType === "Image" || item.viewType === "Gif" || item.viewType === "Video")
             imageRequested(item.file, item.msgId)
@@ -317,6 +347,13 @@ ModalDialog {
 
                     required property var modelData
 
+                    readonly property bool audio: dialog.isAudio(modelData)
+                    // The timeline's player, while it has this message.
+                    readonly property var player: audio && dialog.player && dialog.player.msgId === modelData.msgId ? dialog.player : null
+                    readonly property bool playing: !!player && player.playing
+                    readonly property bool failed: !!player && player.failed
+                    readonly property real length: player && player.duration > 0 ? player.duration : modelData.duration || 0
+
                     width: ListView.view.width
                     height: 56
                     radius: 4
@@ -346,13 +383,35 @@ ModalDialog {
 
                         MediaIcon {
                             source: row.modelData.icon
-                            iconName: dialog.iconFor(row.modelData.viewType)
+                            iconName: row.audio && dialog.timeline ? (row.playing ? "pause" : "play") : dialog.iconFor(row.modelData.viewType)
                         }
 
                         CardLabel {
-                            title: row.modelData.name
+                            title: row.modelData.viewType === "Voice" ? qsTr("Voice message") : row.modelData.name
                             titleElide: Text.ElideMiddle
-                            subtitle: [dialog.postedText(row.modelData), row.modelData.viewType === "Webxdc" ? row.modelData.summary : row.modelData.fileSize].filter(t => !!t).join("  ·  ")
+                            subtitle: {
+                                const m = row.modelData
+                                if (m.viewType === "Webxdc")
+                                    return [dialog.postedText(m), m.summary].filter(t => !!t).join("  ·  ")
+                                // Where it is while playing (or paused part way), else the length.
+                                const at = row.player && (row.playing || row.player.position > 0) ? dialog.time(row.player.position) + " / " + dialog.time(row.length, true)
+                                    : row.length > 0 ? dialog.time(row.length, true) : ""
+                                const error = row.failed ? qsTr("Can't be played here (%1)").arg(row.player.errorString || qsTr("unknown format")) : ""
+                                return [dialog.postedText(m), error || at, m.fileSize].filter(t => !!t).join("  ·  ")
+                            }
+
+                            SeekBar {
+                                Layout.fillWidth: true
+                                visible: !!row.player && !row.failed
+                                to: Math.max(1, row.length)
+                                value: row.player ? row.player.position : 0
+                                enabled: row.length > 0
+                                onMoved: {
+                                    dialog.playedMsgId = row.modelData.msgId
+                                    dialog.playedChatId = row.modelData.chatId
+                                    dialog.timeline.seekAudio(row.modelData.msgId, row.modelData.file, value)
+                                }
+                            }
                         }
 
                         Text {
@@ -416,13 +475,16 @@ ModalDialog {
         readonly property var it: item || ({})
 
         NMenuItem {
-            text: itemMenu.it.viewType === "Webxdc" ? qsTr("Start app") : itemMenu.it.viewType === "Vcard" && itemMenu.it.vcardName !== "" ? qsTr("Start chat") : qsTr("Open")
+            text: itemMenu.it.viewType === "Webxdc" ? qsTr("Start app")
+                : itemMenu.it.viewType === "Vcard" && itemMenu.it.vcardName !== "" ? qsTr("Start chat")
+                : dialog.isAudio(itemMenu.it) && dialog.timeline ? (dialog.player && dialog.player.playing && dialog.player.msgId === itemMenu.it.msgId ? qsTr("Pause") : qsTr("Play"))
+                : qsTr("Open")
             enabled: itemMenu.it.viewType !== "Webxdc" || Backend.webxdc.available
             onTriggered: dialog.activate(itemMenu.item)
         }
         NMenuItem {
             text: qsTr("Open with system app")
-            visible: itemMenu.it.viewType === "Image" || itemMenu.it.viewType === "Gif"
+            visible: itemMenu.it.viewType === "Image" || itemMenu.it.viewType === "Gif" || dialog.isAudio(itemMenu.it)
             onTriggered: Qt.openUrlExternally(itemMenu.it.file)
         }
         NMenuItem {

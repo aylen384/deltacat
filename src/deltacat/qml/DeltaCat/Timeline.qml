@@ -453,6 +453,7 @@ Rectangle {
 
     MediaDialog {
         id: mediaDialog
+        timeline: tl
         onImageRequested: (url, msgId) => tl.openImage(url, mediaDialog.chatId, msgId)
         onSaveRequested: (msgId, fileName) => tl.saveFile(msgId, fileName)
         onDeleteRequested: msgId => tl.confirmDelete(msgId, false)
