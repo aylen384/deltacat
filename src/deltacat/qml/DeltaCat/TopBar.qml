@@ -55,6 +55,7 @@ Rectangle {
             url: root.info.avatar || ""
             name: root.info.name || ""
             avatarColor: root.info.color || Theme.highlight
+            showOnline: !!root.info.recentlySeen
         }
 
         ColumnLayout {

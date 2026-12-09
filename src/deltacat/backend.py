@@ -95,6 +95,7 @@ ARCHIVE_LINK = {
     "deleteKind": "",
     "isContactRequest": False,
     "msgState": "",
+    "recentlySeen": False,
 }
 
 # checkQr() title, text and action per code kind (or kind prefix); {contact} is the code's contact.
@@ -679,6 +680,12 @@ class Backend(QObject):
         flags = ARCHIVED_ONLY if self._archived else 0
         entries = self._rpc.get_chatlist_entries(acc, flags, self._query or None, None)
         fetched = self._rpc.get_chatlist_items_by_entries(acc, entries) if entries else {}
+        # 1:1 chat partners, for the "recently seen" dot.
+        peer_ids = {it.get("dmChatContact") for it in fetched.values() if it} - {None, 0, SELF_ID}
+        try:
+            peers = self._rpc.get_contacts_by_ids(acc, list(peer_ids)) if peer_ids else {}
+        except Exception:
+            peers = {}
         items = []
         for cid in entries:
             it = pick(fetched, cid) or {}
@@ -700,6 +707,8 @@ class Backend(QObject):
                         "deleteKind": delete_kind(it.get("chatType"), it.get("isSelfInGroup", False)),
                         "isContactRequest": it.get("isContactRequest", False),
                         "msgState": STATE_NAMES.get(it.get("summaryStatus"), ""),
+                        "recentlySeen": (pick(peers, it.get("dmChatContact") or 0) or {}).get("freshness")
+                        == "RecentlySeen",
                     }
                 )
         self._chats.sync(items)
@@ -727,29 +736,42 @@ class Backend(QObject):
             except Exception:
                 pass
         if chat_type == "OutBroadcast":
-            members_text = f"{len([c for c in contacts if c != SELF_ID])} recipients"
+            n = len([c for c in contacts if c != SELF_ID])
+            members_text = f"{n} recipient{'' if n == 1 else 's'}"
         else:
-            members_text = f"{len(contacts)} members"
-        if chat.get("isSelfTalk"):
-            subtitle = "Messages I sent to myself"
-        elif chat.get("isDeviceChat"):
-            subtitle = "Locally generated messages"
-        elif chat_type == "Single":
-            subtitle = ""
-        elif description:
-            subtitle = " ".join(description.split())
-        elif chat_type == "Mailinglist":
-            subtitle = chat.get("mailingListAddress") or "Mailing list"
-        elif chat_type == "InBroadcast":
-            subtitle = "Channel"
-        else:
-            subtitle = members_text
-        self_in = chat.get("selfInGroup", False)
+            members_text = f"{len(contacts)} member{'' if len(contacts) == 1 else 's'}"
         is_special = chat.get("isSelfTalk") or chat.get("isDeviceChat")
+        peer = {}
+        if chat_type == "Single" and contacts and not is_special:
+            peer = next((c for c in chat.get("contacts") or [] if c.get("id") == contacts[0]), None)
+            if peer is None:
+                try:
+                    peer = self._rpc.get_contact(acc, contacts[0])
+                except Exception:
+                    peer = {}
+        recently_seen = peer.get("freshness") == "RecentlySeen"
+        # What it is (members, last seen), then its topic or the contact's bio.
+        if chat.get("isSelfTalk"):
+            parts = ["Messages I sent to myself"]
+        elif chat.get("isDeviceChat"):
+            parts = ["Locally generated messages"]
+        elif chat_type == "Single":
+            last_seen = peer.get("lastSeen") or 0
+            seen = "Recently seen" if recently_seen else f"Last seen {search_time(last_seen)}" if last_seen else ""
+            parts = [seen, peer.get("status") or ""]
+        elif chat_type == "Mailinglist":
+            parts = [chat.get("mailingListAddress") or "Mailing list", description]
+        elif chat_type == "InBroadcast":
+            parts = ["Channel", description]
+        else:
+            parts = [members_text, description]
+        subtitle = " · ".join(" ".join(p.split()) for p in parts if p and p.strip())
+        self_in = chat.get("selfInGroup", False)
         self._chat_info = {
             "chatId": self._chat,
             "name": chat.get("name", ""),
             "subtitle": subtitle,
+            "recentlySeen": recently_seen,
             "description": description,
             "descriptionHtml": rich_text(description, LINK_COLOR),
             "membersText": members_text,

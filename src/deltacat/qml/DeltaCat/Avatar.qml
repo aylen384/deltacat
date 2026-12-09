@@ -7,6 +7,8 @@ Rectangle {
     property string name
     property color avatarColor: Theme.highlight
     property bool showOnline: false
+    // The ring around the dot: the background behind the avatar.
+    property color onlineRingColor: Theme.window
 
     implicitWidth: Theme.avatarSize
     implicitHeight: Theme.avatarSize
@@ -35,5 +37,19 @@ Rectangle {
         source: root.url ? "image://avatar/" + encodeURIComponent(root.url) : ""
         sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
         asynchronous: true
+    }
+
+    // Green "recently seen" dot.
+    Rectangle {
+        visible: root.showOnline
+        width: Math.round(Math.max(10, root.width * 0.3))
+        height: width
+        radius: width / 2
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: -Math.round(root.width * 0.02)
+        color: Theme.green
+        border.width: root.width > 48 ? 3 : 2
+        border.color: root.onlineRingColor
     }
 }

@@ -19,6 +19,7 @@ ItemDelegate {
     required property string deleteKind
     required property bool isContactRequest
     required property string msgState
+    required property bool recentlySeen
 
     signal contextMenuRequested(int chatId, bool muted, bool pinned, string deleteKind)
 
@@ -62,6 +63,8 @@ ItemDelegate {
             url: del.avatar
             name: del.name
             avatarColor: del.color
+            showOnline: del.recentlySeen
+            onlineRingColor: del.selected ? Theme.highlight : del.hovered ? Theme.hover : Theme.window
         }
 
         Rectangle {
@@ -135,12 +138,6 @@ ItemDelegate {
                     }
                 }
 
-                SmallIcon {
-                    visible: del.msgState !== ""
-                    iconName: del.msgState === "read" ? "checkAll" : del.msgState === "delivered" ? "check" : del.msgState === "failed" ? "error" : "clock"
-                    color: del.msgState === "failed" ? Theme.red : del.subTextColor
-                }
-
                 Text {
                     Layout.fillWidth: true
                     text: del.summary
@@ -149,6 +146,12 @@ ItemDelegate {
                     elide: Text.ElideRight
                     maximumLineCount: 1
                     textFormat: Text.PlainText
+                }
+
+                SmallIcon {
+                    visible: del.msgState !== ""
+                    iconName: del.msgState === "read" ? "checkAll" : del.msgState === "delivered" ? "check" : del.msgState === "failed" ? "error" : "clock"
+                    color: del.msgState === "failed" ? Theme.red : del.subTextColor
                 }
 
                 Badge {
