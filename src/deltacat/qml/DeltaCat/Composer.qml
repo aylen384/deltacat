@@ -207,6 +207,11 @@ Rectangle {
                     background: null
                     // Saved as the chat's draft when leaving the chat (see Backend.save_draft).
                     onTextChanged: Backend.setComposerText(text)
+                    ContextMenu.onRequested: position => Theme.adjustTextMenu(ContextMenu.menu, pointer, position)
+
+                    HoverHandler {
+                        id: pointer
+                    }
 
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier))

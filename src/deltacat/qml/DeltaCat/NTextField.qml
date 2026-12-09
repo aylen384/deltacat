@@ -15,6 +15,11 @@ TextField {
     rightPadding: 8
     topPadding: label ? 22 : 10
     bottomPadding: 10
+    ContextMenu.onRequested: position => Theme.adjustTextMenu(ContextMenu.menu, pointer, position)
+
+    HoverHandler {
+        id: pointer
+    }
 
     background: Rectangle {
         color: Theme.base

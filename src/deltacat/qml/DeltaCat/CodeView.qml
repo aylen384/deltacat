@@ -14,4 +14,9 @@ TextArea {
         color: Theme.base
         radius: 3
     }
+    ContextMenu.onRequested: position => Theme.adjustTextMenu(ContextMenu.menu, pointer, position)
+
+    HoverHandler {
+        id: pointer
+    }
 }

@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import QtQuick.Controls
 
 // Built-in "dark" and "light" color themes.
 QtObject {
@@ -44,5 +45,37 @@ QtObject {
 
     function hex(c) {
         return String(c).replace("#", "")
+    }
+
+    // Adjusts Qt's right-click menu of text inputs, from ContextMenu.onRequested (before Qt
+    // opens it): inside the window (quicker), right of the mouse (`pointer`, a HoverHandler;
+    // Qt's `position` is the text cursor's), with an arrow cursor instead of the editor's,
+    // and without Undo / Redo.
+    function adjustTextMenu(menu, pointer, position) {
+        if (!menu)
+            return
+        menu.popupType = Popup.Item
+        const at = pointer.hovered ? pointer.point.position : position
+        Qt.callLater(() => {
+            menu.x = at.x + 12
+            menu.y = at.y + 4
+        })
+        // Undo, Redo and the separator after them come first.
+        const icon = i => menu.itemAt(i)?.action?.icon.name
+        if (icon(0) === "edit-undo" && icon(1) === "edit-redo") {
+            menu.removeItem(menu.itemAt(0))
+            menu.removeItem(menu.itemAt(0))
+            if (menu.itemAt(0) instanceof MenuSeparator)
+                menu.removeItem(menu.itemAt(0))
+        }
+        const bg = menu.background
+        if (bg && !Array.from(bg.data).some(o => o.objectName === "arrowCursor"))
+            arrowCursor.createObject(bg, { objectName: "arrowCursor" })
+    }
+
+    readonly property Component arrowCursor: Component {
+        HoverHandler {
+            cursorShape: Qt.ArrowCursor
+        }
     }
 }

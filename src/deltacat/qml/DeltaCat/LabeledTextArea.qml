@@ -43,6 +43,11 @@ Rectangle {
             rightPadding: 8
             topPadding: 2
             background: null
+            ContextMenu.onRequested: position => Theme.adjustTextMenu(ContextMenu.menu, pointer, position)
+
+            HoverHandler {
+                id: pointer
+            }
         }
     }
 
