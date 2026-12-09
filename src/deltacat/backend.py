@@ -7,7 +7,7 @@ from collections import defaultdict
 
 from deltachat_rpc_client import Rpc
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtNetwork import QNetworkInformation
 
 from . import notifications, sounds
@@ -245,6 +245,24 @@ def reply_item(msg_id, sender, color, text, full_text):
         "text": text.replace("\n", " ")[:200],
         "fullText": full_text,
     }
+
+
+def clipboard_attachment():
+    """What the clipboard holds to attach: ("file", path) for a single copied file,
+    ("Gif", bytes) or ("Image", QImage) for an image; None for anything else (text)."""
+    mime = QGuiApplication.clipboard().mimeData()
+    if not mime:
+        return None
+    files = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()] if mime.hasUrls() else []
+    if len(files) == 1 and os.path.isfile(files[0]):
+        return "file", files[0]
+    # Text wins over an image rendering of it (e.g. cells copied from a spreadsheet).
+    if not mime.hasImage() or mime.hasText():
+        return None
+    if mime.hasFormat("image/gif"):  # Keeps animations.
+        return "Gif", mime.data("image/gif").data()
+    image = mime.imageData()
+    return ("Image", image) if isinstance(image, QImage) and not image.isNull() else None
 
 
 class EventRpc(Rpc):
@@ -1395,6 +1413,48 @@ class Backend(QObject):
         data = self._with_quote({"file": path, "filename": os.path.basename(path), "viewtype": view_type_for(path)})
         self.clearReply()
         self._async(lambda: self._rpc.send_msg(acc, chat, data))
+
+    @Slot(str)
+    def attachFile(self, url):
+        """Put a file into the chat's draft, to send it with a caption."""
+        path = local_path(url)
+        if not path or not self._chat:
+            return
+        if self._reply.get("editId"):
+            self._end_edit()
+        self._set_draft_file(path, os.path.basename(path), view_type_for(path))
+
+    @Slot(result=bool)
+    def pasteAttachment(self):
+        """Put an image (or a single copied file) from the clipboard into the chat's draft,
+        keeping the typed text and quote. False if there is none, so the composer pastes text."""
+        found = clipboard_attachment() if self._chat and not self._reply.get("editId") else None
+        if found is None:
+            return False
+        kind, value = found
+        if kind == "file":
+            return self._set_draft_file(value, os.path.basename(value), view_type_for(value))
+        # Core copies the file into the profile, so the temporary one can go.
+        with tempfile.TemporaryDirectory(prefix="deltacat-paste-") as tmp:
+            name = "image.gif" if kind == "Gif" else "image.png"
+            path = os.path.join(tmp, name)
+            if kind == "Gif":
+                with open(path, "wb") as f:
+                    f.write(value)
+            elif not value.save(path, "PNG"):
+                return False
+            return self._set_draft_file(path, name, kind)
+
+    def _set_draft_file(self, path, name, view_type):
+        self.save_draft()
+        text = self._composer_text if self._composer_text.strip() else None
+        quote = self._reply.get("msgId") or None
+        try:
+            self._rpc.misc_set_draft(self._acc, self._chat, text, path, name, quote, view_type)
+        except Exception as e:
+            return self._fail(e, True)  # Handled: don't paste the clipboard's text instead.
+        self._load_draft()
+        return True
 
     @Slot(int)
     def replyTo(self, msg_id):

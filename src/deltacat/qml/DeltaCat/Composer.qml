@@ -209,6 +209,16 @@ Rectangle {
                     onTextChanged: Backend.setComposerText(text)
                     ContextMenu.onRequested: position => Theme.adjustTextMenu(ContextMenu.menu, pointer, position)
 
+                    // Replaces TextArea.paste() for Qt's right-click menu: an image or file from
+                    // the clipboard becomes the attachment, anything else is pasted as text.
+                    function paste() {
+                        if (Backend.pasteAttachment())
+                            return
+                        if (selectedText !== "")
+                            remove(selectionStart, selectionEnd)
+                        insert(cursorPosition, Backend.clipboardText())
+                    }
+
                     HoverHandler {
                         id: pointer
                     }
@@ -220,6 +230,8 @@ Rectangle {
                             composer.setText(Backend.editLastMessage() || "")
                         else if (event.key === Qt.Key_Escape && (composer.editing || composer.replying))
                             composer.cancel()
+                        else if (event.matches(StandardKey.Paste) && Backend.pasteAttachment())
+                            composer.focusInput()
                         else
                             return
                         event.accepted = true
@@ -258,7 +270,12 @@ Rectangle {
         title: qsTr("Select files to send")
         acceptLabel: qsTr("Send")
         multiple: true
+        // One file goes into the draft, to add a caption; several are sent right away.
         onAccepted: urls => {
+            if (urls.length === 1) {
+                Backend.attachFile(urls[0])
+                return
+            }
             for (const f of urls)
                 Backend.sendFile(f)
             composer.sent()
