@@ -69,6 +69,12 @@ Rectangle {
 
     function openMessageMenu(delegate, anchorItem) {
         messageMenu.msg = delegate
+        // A copy: the delegate can be destroyed (scrolled away, chat switched) while the
+        // menu's bindings still read it.
+        const m = {}
+        for (const key of ["msgId", "isInfo", "plainText", "outgoing", "viewType", "file", "fileName", "canEdit", "vcardName", "pinned", "canPin", "isVcard"])
+            m[key] = delegate[key]
+        messageMenu.m = m
         menuMsgId = delegate.msgId
         if (anchorItem)
             messageMenu.popup(anchorItem, anchorItem.width - messageMenu.width, anchorItem.height)
@@ -476,9 +482,9 @@ Rectangle {
     NMenu {
         id: messageMenu
 
+        // The delegate (anchor for the reaction picker) and a copy of its message data.
         property var msg: null
-        // Never null, for the bindings below.
-        readonly property var m: msg || ({})
+        property var m: ({})
 
         onClosed: tl.menuMsgId = 0
 
@@ -498,7 +504,7 @@ Rectangle {
         }
         NMenuItem {
             text: messageMenu.m.viewType === "Webxdc" ? qsTr("Share app…") : qsTr("Forward…")
-            visible: !!messageMenu.msg && !messageMenu.m.isInfo && messageMenu.m.viewType !== "Call"
+            visible: !!messageMenu.m.msgId && !messageMenu.m.isInfo && messageMenu.m.viewType !== "Call"
             onTriggered: Backend.requestForward(messageMenu.m.msgId)
         }
         NMenuItem {
