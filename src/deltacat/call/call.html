@@ -26,6 +26,8 @@
   #remoteMuted { position: absolute; left: 16px; top: 16px; display: none; align-items: center;
     gap: 6px; padding: 6px 12px; border-radius: 16px; background: #000a; color: #fff; }
   #remoteMuted .icon { width: 18px; height: 18px; }
+  .isRelayUsedText { position: fixed; bottom: 0; left: 0; margin: .75rem; opacity: .5;
+    font-weight: 600; color: #fff; z-index: 2; pointer-events: none; }
   #controls { position: absolute; left: 0; right: 0; bottom: 0; height: 80px; display: flex;
     align-items: center; justify-content: center; gap: 18px; background: linear-gradient(#0000, #0009); }
   button { width: 56px; height: 56px; border-radius: 50%; border: none; cursor: pointer; padding: 0;
@@ -74,6 +76,7 @@
   <div id="status"></div>
 </div>
 <div id="remoteMuted"><span class="icon" style="--icon: url('../icons/micOff.svg');"></span><span></span></div>
+<div id="p2pStatus" role="status" class="isRelayUsedText hidden"></div>
 
 <div id="menu" class="hidden"></div>
 
@@ -118,6 +121,8 @@ let state = "";
 let startedAt = 0;
 let tickTimer = 0;
 let stateTimer = 0;
+let relayTimer = 0;
+let currentRelay = null;
 let ended = false;
 let remoteMuted = { audioEnabled: true, videoEnabled: true };
 
@@ -153,6 +158,7 @@ function setState(s) {
     tick();
   } else {
     setStatus(labels[s] || "");
+    updateRelayStatus(null);
   }
   updateRemoteView();
   const incoming = s === "incoming";
@@ -168,6 +174,7 @@ function tick() {
   if (state !== "active" || ended) return;
   const s = Math.floor((Date.now() - startedAt) / 1000);
   setStatus(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
+  checkRelayUsed();
   tickTimer = setTimeout(tick, 1000);
 }
 
@@ -200,6 +207,8 @@ function updateRemoteView() {
 // ---------------------------------------------------------------- peer connection
 
 function makePeerConnection() {
+  clearTimeout(relayTimer);
+  updateRelayStatus(null);
   pc = new RTCPeerConnection({
     iceServers: cfg.iceServers,
     iceTransportPolicy: "all",
@@ -226,7 +235,10 @@ function makePeerConnection() {
   pc.onconnectionstatechange = () => {
     if (ended) return;
     const cs = pc.connectionState;
-    if (cs === "connected") setState("active");
+    if (cs === "connected") {
+      setState("active");
+      setupRelayCheck();
+    }
     else if (cs === "disconnected" && state === "active") setState("reconnecting");
     // Without new signalling through core (ICE restart) the connection can't recover.
     else if (cs === "failed") connectionLost(startedAt ? "Connection lost" : "Could not connect");
@@ -254,6 +266,92 @@ function gatheredEnoughIce() {
       if (pc.iceGatheringState === "complete") resolve();
     });
   });
+}
+
+// ---------------------------------------------------------------- p2p / relay status
+
+function getIceTransports() {
+  if (!pc) return [];
+  const list = [];
+  const add = (t) => {
+    const ice = t && t.iceTransport;
+    if (ice && !list.includes(ice)) list.push(ice);
+  };
+  (pc.getSenders ? pc.getSenders() : []).forEach((s) => add(s.transport));
+  (pc.getTransceivers ? pc.getTransceivers() : []).forEach((tc) => {
+    add(tc.sender && tc.sender.transport);
+    add(tc.receiver && tc.receiver.transport);
+  });
+  return list;
+}
+
+const isRelayCandidate = (c) => Boolean(c && (c.type === "relay" || c.candidateType === "relay"));
+
+function updateRelayStatus(relayUsed) {
+  if (relayUsed === currentRelay) return;
+  currentRelay = relayUsed;
+  const el = $("p2pStatus");
+  if (!el) return;
+  if (relayUsed === null || state !== "active" || ended) {
+    el.textContent = "";
+    show("p2pStatus", false);
+  } else {
+    el.textContent = relayUsed ? "non-P2P" : "P2P";
+    show("p2pStatus", true);
+  }
+}
+
+async function checkRelayUsed() {
+  if (!pc || ended || state !== "active") return;
+  const transports = getIceTransports();
+  const pairs = transports
+    .map((t) => t.getSelectedCandidatePair && t.getSelectedCandidatePair())
+    .filter(Boolean);
+  if (pairs.length > 0) {
+    const relay = pairs.some((p) => isRelayCandidate(p.local) || isRelayCandidate(p.remote));
+    updateRelayStatus(relay);
+    return;
+  }
+  if (pc.getStats) {
+    try {
+      const stats = await pc.getStats();
+      for (const report of stats.values()) {
+        if (report.type === "transport" && report.selectedCandidatePairId) {
+          const pair = stats.get(report.selectedCandidatePairId);
+          if (pair) {
+            const local = stats.get(pair.localCandidateId);
+            const remote = stats.get(pair.remoteCandidateId);
+            if (local && remote) {
+              updateRelayStatus(isRelayCandidate(local) || isRelayCandidate(remote));
+              return;
+            }
+          }
+        }
+      }
+      for (const report of stats.values()) {
+        if (report.type === "candidate-pair" && (report.selected || report.nominated) && report.state === "succeeded") {
+          const local = stats.get(report.localCandidateId);
+          const remote = stats.get(report.remoteCandidateId);
+          if (local && remote) {
+            updateRelayStatus(isRelayCandidate(local) || isRelayCandidate(remote));
+            return;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+}
+
+function setupRelayCheck() {
+  clearTimeout(relayTimer);
+  relayTimer = setTimeout(() => {
+    checkRelayUsed();
+    const transports = getIceTransports();
+    for (const t of transports) {
+      t.removeEventListener("selectedcandidatepairchange", checkRelayUsed);
+      t.addEventListener("selectedcandidatepairchange", checkRelayUsed);
+    }
+  }, 500);
 }
 
 // ---------------------------------------------------------------- local media
@@ -491,6 +589,8 @@ function stopEverything() {
   ended = true;
   clearTimeout(stateTimer);
   clearTimeout(tickTimer);
+  clearTimeout(relayTimer);
+  updateRelayStatus(null);
   hideControls();
   if (pc) pc.close();
   localStream.getTracks().forEach((t) => t.stop());
