@@ -158,7 +158,7 @@ ModalDialog {
                     Layout.preferredWidth: 18
                     Layout.preferredHeight: 18
                     iconName: "checkAll"
-                    color: Theme.highlight
+                    color: Theme.buttonText
                 }
 
                 Text {

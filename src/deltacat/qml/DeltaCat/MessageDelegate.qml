@@ -418,7 +418,7 @@ Item {
                     anchors.verticalCenterOffset: Math.round(timeMetrics.ascent - digitHeight / 2 - timeLabel.implicitHeight / 2)
                     opacity: root.deliveryState !== "" ? 1 : 0
                     iconName: ({ read: "checkAll", delivered: "check", failed: "error", pending: "clock" })[root.deliveryState] || ""
-                    color: root.deliveryState === "failed" ? Theme.red : root.deliveryState === "read" ? Theme.highlight : Theme.buttonText
+                    color: root.deliveryState === "failed" ? Theme.red : Theme.buttonText
                 }
 
                 HoverHandler {
