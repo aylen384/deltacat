@@ -57,3 +57,10 @@ All the DeltaChat business logic is implemented in the deltachat-rpc-server (del
 - `src/deltacat/qml/` – the user interface
 - `run` – starts DeltaCat from the source checkout
 - `data/` – desktop file and AppStream metadata for packages
+
+## Transparency Notice
+
+This project was created making heavy use of AI and manually tested by a human
+in an iterative process.
+This was deemed acceptable as all the business logic of DeltaChat is provided via
+python-deltachat-rpc-client - hence this is only a front end.
